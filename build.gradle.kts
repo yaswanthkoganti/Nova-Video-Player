@@ -1,7 +1,9 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 plugins {
     id("com.android.application") version "8.7.2" apply false
-    id("com.android.library") version "8.7.2" apply false
-    id("org.jetbrains.kotlin.android") version "2.1.0" apply false
-    id("com.google.devtools.ksp") version "1.9.25-1.0.25" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+    // Compose compiler plugin (required for Kotlin 2.x; replaces composeOptions.kotlinCompilerExtensionVersion)
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+    // KSP version MUST match the Kotlin version: <kotlin>-<ksp>
+    id("com.google.devtools.ksp") version "2.0.21-1.0.28" apply false
 }
