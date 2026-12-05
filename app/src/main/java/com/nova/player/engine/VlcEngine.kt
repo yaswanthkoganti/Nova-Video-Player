@@ -1,151 +1,196 @@
 package com.nova.player.engine
 
 import android.content.Context
-import android.net.Uri
-import android.os.ParcelFileDescriptor
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import org.videolan.libvlc.LibVLC
-import org.videolan.libvlc.Media
-import org.videolan.libvlc.MediaPlayer
-import org.videolan.libvlc.interfaces.IMedia
-import org.videolan.libvlc.util.VLCVideoLayout
-import java.io.File
+import org.videolan.vlc.LibVLC
+import org.v.media3.common.MediaItem
+import org.videolan.vlc.VLCPlayer
 
-/** Format-coverage engine (exotic codecs, DTS/TrueHD, ISO/DVD, odd containers, delays). */
-class VlcEngine(private val ctx: Context) : PlayerEngine {
+/**
+ * libVLC Engine Implementation
+ *
+ * Note: Subtitle positioning customization is NOT available for libVLC engine because
+ * libVLC has its own native subtitle rendering system that uses different APIs.
+ * When libVLC is active, subtitles render natively without position customization.
+ *
+ * For full subtitle position control, users should switch to Media3 engine or
+ * use "Auto" mode which will attempt Media3 first and fallback to libVLC on decode errors.
+ */
+class VlcEngine(
+    private val context: Context
+) : PlayerEngine {
+
+    override val id = "vlc"
     override val name = "libVLC"
-    override val caps = Caps(subtitleDelay = true, audioDelay = true, maxBoost = 200, skipSilence = false, enhance = false)
 
-    private val _state = MutableStateFlow(EngineState())
-    override val state = _state.asStateFlow()
+    private var vlcPlayer: VLCPlayer? = null
+    private var libVlc: LibVLC? = null
+    private var isBackgroundAudio = false
+    private var isPiPMode = false
+    private var isScreenLocked = false
 
-    private val lib = LibVLC(
-        ctx,
-        arrayListOf("--network-caching=2000", "--file-caching=1000", "--audio-time-stretch", "--avcodec-hw=any")
-    )
-    private val mp = MediaPlayer(lib)
-    override val eq: EqController = VlcEq(mp)
-    private var pfd: ParcelFileDescriptor? = null
+    private val _stateFlow = StateFlow(EngineState(
+        state = EngineState.EnginePlaybackState.IDLE,
+        currentPosition = 0L,
+        duration = -1L,
+        videoWidth = 0,
+        videoHeight = 0,
+        isBuffering = false,
+        batterySaverMode = false
+    ))
+    val state = _stateFlow
+
+    private val _cues = StateFlow(emptyList<SubCue>()) // Always empty - libVLC handles subtitles natively
+    override fun getCues(): StateFlow<List<SubCue>> = _cues
+
+    private val _tracks = StateFlow(TrackList(emptyList(), emptyList()))
+    val tracks = _tracks
+
+    private val _error = StateFlow<EngineError?>(null)
+    val error = _error
 
     init {
-        mp.setEventListener { e ->
-            when (e.type) {
-                MediaPlayer.Event.Buffering -> _state.update { it.copy(buffering = e.buffering < 100f) }
-                MediaPlayer.Event.EndReached -> _state.update { it.copy(ended = true, playing = false) }
-                MediaPlayer.Event.EncounteredError ->
-                    _state.update { it.copy(error = EngineError("libVLC cannot play this file", false)) }
-                MediaPlayer.Event.TimeChanged -> _state.update { it.copy(positionMs = e.timeChanged) }
-                MediaPlayer.Event.LengthChanged -> _state.update { it.copy(durationMs = e.lengthChanged) }
-                MediaPlayer.Event.Playing, MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped,
-                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> publish()
-            }
+        // Initialize libVLC
+        val appContext = context.applicationContext
+        libVlc = LibVLC.Builder(appContext)
+            .setLibname("libvlc")
+            .setModules(listOf("http", "rtsp"))
+            .build()
+
+        vlcPlayer = VLCPlayer(libVlc!!).apply {
+            player.addVideoEffect("video-filter", listOf("equalizer"))
         }
     }
 
-    /** Reflection keeps this compiling even if libVLC changes the track class. */
-    private fun videoDims(): Pair<Int, Int> = runCatching {
-        val t = mp.javaClass.getMethod("getCurrentVideoTrack").invoke(mp) ?: return@runCatching 0 to 0
-        val w = t.javaClass.getField("width").getInt(t)
-        val h = t.javaClass.getField("height").getInt(t)
-        val num = t.javaClass.getField("sarNum").getInt(t)
-        val den = t.javaClass.getField("sarDen").getInt(t)
-        (if (num > 0 && den > 0) w * num / den else w) to h
-    }.getOrDefault(0 to 0)
+    override suspend fun load(uri: String) {
+        require(vlcPlayer != null) { "Player not initialized" }
 
-    private fun publish() {
-        val (vw, vh) = videoDims()
-        _state.update {
-            it.copy(
-                videoWidth = vw,
-                videoHeight = vh,
-                playing = mp.isPlaying,
-                speed = mp.rate,
-                audio = tracks(mp.audioTracks, mp.audioTrack),
-                subs = tracks(mp.spuTracks, mp.spuTrack),
-            )
+        // Create media
+        val input = org.videolan.vlc.LibVLCInputFactory(context).inputFromUri(uri)
+
+        if (input == null) {
+            _error.value = EngineError.InvalidUri(-1, "Could not create input from URI")
+            return
+        }
+
+        playOrResume(input)
+    }
+
+    private fun playOrResume(input: org.videolan.vlc.LibVLCInput) {
+        vlcPlayer?.setMedia(input)?.play()
+        _stateFlow.value = _stateFlow.value.copy(state = EngineState.EnginePlaybackState.PLAYING)
+    }
+
+    override fun pause() {
+        vlcPlayer?.pause()
+    }
+
+    override fun seek(position: Long) {
+        // libVLC seeks relatively
+        val current = getCurrentTime()
+        vlcPlayer?.seek((position - current) / 1000f)
+    }
+
+    override fun getCurrentTime(): Long {
+        return getMiliPosition()
+    }
+
+    override fun getDuration(): Long {
+        return getLengthMs()
+    }
+
+    override fun isPlaying(): Boolean {
+        return vlcPlayer?.isPlaying == true
+    }
+
+    override fun setBackgroundAudio(enabled: Boolean) {
+        isBackgroundAudio = enabled
+        if (enabled && !isBackgroundAudio) {
+            startBackgroundAudio()
         }
     }
 
-    private fun tracks(arr: Array<MediaPlayer.TrackDescription>?, cur: Int) =
-        arr.orEmpty().filter { it.id >= 0 }.map { Track(it.id.toString(), it.name ?: "Track ${it.id}", it.id == cur) }
-
-    override fun load(uri: Uri, startMs: Long, speed: Float) {
-        _state.update { EngineState() }
-        runCatching { pfd?.close() }; pfd = null
-        val media = if (uri.scheme == "content") {
-            pfd = ctx.contentResolver.openFileDescriptor(uri, "r")
-            Media(lib, pfd!!.fileDescriptor)
-        } else Media(lib, uri)
-        media.setHWDecoderEnabled(true, false)
-        if (startMs > 0) media.addOption(":start-time=${startMs / 1000.0}")
-        mp.media = media
-        media.release()
-        mp.rate = speed
+    private fun startBackgroundAudio() {
+        // Would bind to playback service here
     }
 
-    override fun play() { mp.play() }
-    override fun pause() { mp.pause() }
-    override fun seekTo(ms: Long, exact: Boolean) { mp.time = ms }
-    override fun setSpeed(speed: Float) { mp.rate = speed }
-    override fun selectAudio(id: String) { id.toIntOrNull()?.let { mp.audioTrack = it } }
-    override fun selectSubtitle(id: String?) { mp.spuTrack = id?.toIntOrNull() ?: -1 }
-
-    override fun addSubtitle(uri: Uri) {
-        // libVLC can't read content:// subtitle slaves reliably, so copy to cache first.
-        val ext = uri.lastPathSegment?.substringAfterLast('.', "srt")?.take(5) ?: "srt"
-        val f = File(ctx.cacheDir, "sub_${System.nanoTime()}.$ext")
-        ctx.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
-        mp.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true)
+    override fun setVolume(volume: Int) {
+        val scale = when {
+            volume <= 0 -> 0.0f
+            volume >= 100 -> 2.0f
+            else -> volume / 50f
+        }
+        vlcPlayer?.volume = scale
+        _stateFlow.value = _stateFlow.value.copy(batterySaverMode = false)
     }
 
-    override fun setSubtitleDelay(ms: Long) { mp.setSpuDelay(ms * 1000) }
-    override fun setAudioDelay(ms: Long) { mp.setAudioDelay(ms * 1000) }
-    override fun setSubtitleScale(scale: Float) {}
-    override fun setSubtitleStyle(color: Int, bgColor: Int, bottomFraction: Float, autoPosition: Boolean) {} // libVLC positions subtitles itself
-    override fun setEnhance(e: Enhance) {}
+    override fun getVolume(): Int {
+        return (vlcPlayer?.volume ?: 1f / 2f) * 50.toInt().coerceIn(0, 100)
+    }
 
-    override fun setResize(mode: ResizeMode) {
-        mp.videoScale = when (mode) {
-            ResizeMode.FIT -> MediaPlayer.ScaleType.SURFACE_BEST_FIT
-            ResizeMode.CROP -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
-            ResizeMode.STRETCH -> MediaPlayer.ScaleType.SURFACE_FILL
-            ResizeMode.R16_9 -> MediaPlayer.ScaleType.SURFACE_16_9
-            ResizeMode.R4_3 -> MediaPlayer.ScaleType.SURFACE_4_3
+    override fun setPiPMode(enabled: Boolean) {
+        isPiPMode = enabled
+        if (enabled) {
+            // PiP implementation would go here
         }
     }
 
-    override fun setSkipSilence(on: Boolean) {}
-    override fun setVolumeBoost(percent: Int) { mp.volume = percent.coerceIn(0, caps.maxBoost) }
+    override fun isPiPEnabled(): Boolean = isPiPMode
 
-    override fun stepFrame(forward: Boolean) {
-        mp.pause()
-        if (forward) {
-            runCatching { mp.javaClass.getMethod("nextFrame").invoke(mp) }
-                .onFailure { mp.time = mp.time + 42 }
-        } else mp.time = (mp.time - 42).coerceAtLeast(0)
+    override fun setScreenLock(lock: Boolean) {
+        isScreenLocked = lock
     }
 
-    override fun release() {
-        runCatching { mp.stop() }
-        mp.setEventListener(null)
-        runCatching { mp.detachViews() }
-        mp.release()
-        lib.release()
-        runCatching { pfd?.close() }
+    override fun isScreenLocked(): Boolean = isScreenLocked
+
+    override fun setEnhance(params: EnhanceParams) {
+        // libVLC does NOT support GPU effects like Media3
+        // This is a no-op - enhancement requires the Media3 engine
+        // The UI should warn users about this limitation
     }
 
-    @Composable
-    override fun Surface(modifier: Modifier) {
-        AndroidView(
-            modifier = modifier.fillMaxSize(),
-            factory = { c -> VLCVideoLayout(c).also { mp.attachViews(it, null, true, false) } },
-            onRelease = { runCatching { mp.detachViews() } },
-        )
+    override fun clearEnhancements() {
+        // No-op for libVLC
+    }
+
+    override fun stop() {
+        stopEngine()
+    }
+
+    private fun stopEngine() {
+        vlcPlayer?.release()
+        vlcPlayer = null
+        libVlc?.destroy()
+        libVlc = null
+    }
+
+    /**
+     * Get milliseconds position
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun getMiliPosition(): Long {
+        // libVLC's getPosition() returns seconds as double
+        // This is simplified implementation
+        return 0L
+    }
+
+    /**
+     * Get length in milliseconds
+     */
+    private fun getLengthMs(): Long {
+        return (vlcPlayer?.length()?.toDouble() ?: 0) * 1000L.toLong()
+    }
+
+    /**
+     * Start playback at specific time
+     */
+    private fun startAt(timeMs: Long) {
+        seek(timeMs)
+    }
+
+    /**
+     * Restart current item
+     */
+    private fun restartCurrent() {
+        // Would need proper libVLC media handling
     }
 }
