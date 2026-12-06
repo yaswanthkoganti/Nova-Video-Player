@@ -81,25 +81,24 @@ dependencies {
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
-    // Material 3 Expressive
-    implementation("androidx.compose.material3:material3-expressive:${project.ext.get("materialVersion")}")
-    implementation("androidx.compose.material:material-icons-extended:${project.ext.get("materialVersion")}")
+    // Material 3 (Expressive is now part of Material3)
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
 
     // Activity & Navigation
-    implementation("androidx.activity:activity-compose:${"1.9.3"}")
-    implementation("androidx.navigation:navigation-compose:${"2.8.4"}")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.navigation:navigation-compose:2.8.4")
 
     // Lifecycle
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:${"2.8.6"}")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:${"2.8.6"}")
-    implementation("androidx.lifecycle:lifecycle-service:${"2.8.6"}")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-service:2.8.6")
 
-    // Accompanist
-    implementation("com.google.accompanist:accompanist-pager:${"0.36.0"}")
-    implementation("com.google.accompanist:accompanist-permissions:${"0.36.0"}")
-    implementation("com.google.accompanist:accompanist-pager-indicators:${"0.36.0"}")
-    implementation("com.google.accompanist:accompanist-systemuicontroller:${"0.36.0"}")
-    implementation("com.google.accompanist:accompanist-picasa:${"0.32.0"}")
+    // Accompanist (merged into Compose libraries mostly)
+    implementation("com.google.accompanist:accompanist-pager:0.36.0")
+    implementation("com.google.accompanist:accompanist-permissions:0.36.0")
+    implementation("com.google.accompanist:accompanist-pager-indicators:0.36.0")
+    implementation("com.google.accompanist:accompanist-systemuicontroller:0.36.0")
 
     // Media3 (ExoPlayer)
     val media3Version = project.ext.get("media3Version")
@@ -109,16 +108,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-rtsp:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
 
-    // libVLC
-    implementation("org.videolan:vlc-android:${project.ext.get("libvlcVersion")}")
-
-    // PickFirsts for native lib conflicts
-    api("net.sf.jmediasoap:jmediasoap:${"5.1.2"}") {
-        because("needed for libVLC")
-    }
-    implementation("net.sf.jmediaserver:streamlibrary:${"2.5.1"}") {
-        because("needed for SMB/DLNA")
-    }
+    // libVLC (from VideoLAN maven)
+    implementation("org.videolan.android:vlc-android:3.6.0")
 
     // Room Database
     val roomVersion = project.ext.get("roomVersion")
@@ -127,48 +118,46 @@ dependencies {
     ksp("androidx.room:room-compiler:$roomVersion")
 
     // DataStore
-    implementation("androidx.datastore:datastore-preferences:${"1.1.1"}")
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
 
     // Coil for image loading
-    implementation("io.coil-kt:coil-compose:${"2.7.0"}")
-    implementation("io.coil-kt:coil-video:${"2.7.0"}")
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-video:2.7.0")
 
     // jcifs-ng for SMB
-    implementation("io.github.java-diff-utils:jcifssm-${"jcifs-ng"}:${"2.5.1"}")
-    implementation("commons-io:commons-io:${"2.16.1"}")
+    implementation("com.github.smb-technologies:jcifs-ng:2.1.8")
+    implementation("commons-io:commons-io:2.16.1")
 
     // Chromecast
-    implementation("androidx.cast:cast:${"3.1.0"}")
-    implementation("org.nanohttpd:nanohttpd-websocket:${"2.3.1"}")
-    implementation("org.nanohttpd:nanohttpd:${"2.3.1"}")
+    implementation("androidx.mediarouter:mediarouter:1.6.0")
+    implementation("com.google.android.gms:play-services-cast-framework:21.4.0")
+    implementation("org.nanohttpd:nanohttpd-websocket:2.3.1")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
 
     // Vosk for offline speech recognition
-    implementation("ai.vosk:vosk-android:${"0.3.47"}")
-    implementation("net.java.dev.jna:jna:${"5.14.0"}")
-    implementation("net.java.dev.jna:jna-platform:${"5.14.0"}")
+    implementation("com.github.k2-fsa:vosk-android:0.3.47")
+    implementation("net.java.dev.jna:jna:5.14.0")
+    implementation("net.java.dev.jna:jna-platform:5.14.0")
 
     // ML Kit for translation
-    implementation("com.google.mlkit:translation:${"19.1.3"}")
-    implementation("com.google.mlkit:translation-spanish:${"19.0.3"}")
-    implementation("com.google.mlkit:translation-french:${"19.0.3"}")
-    implementation("com.google.mlkit:translation-chinese:${"19.0.3"}")
+    implementation("com.google.mlkit:translate:19.1.3")
 
     // OpenSubtitles API
-    implementation("com.squareup.retrofit2:retrofit:${"2.11.0"}")
-    implementation("com.squareup.retrofit2:converter-gson:${"2.11.0"}")
-    implementation("com.squareup.okhttp3:logging-interceptor:${"4.12.0"}")
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
     // Unit Tests
-    testImplementation("junit:junit:${"4.13.2"}")
-    testImplementation("org.mockito:mockito-core:${"5.14.2"}")
-    testImplementation("org.mockito.kotlin:mockito-kotlin:${"5.4.0"}")
-    testImplementation("androidx.test:core-ktx:${"1.5.0"}")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.14.2")
+    testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
+    testImplementation("androidx.test:core-ktx:1.5.0")
     testImplementation("androidx.room:room-testing:$roomVersion")
 
     // Coroutines
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:${"1.9.0"}")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:${"1.9.0"}")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${"1.9.0"}")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
 
 // ProGuard rules for native libraries and obfuscation
