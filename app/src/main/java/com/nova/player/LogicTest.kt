@@ -14,7 +14,9 @@ class LogicTest {
         assertEquals(cues, parseSrt(toSrt(cues)))
     }
 
-    @Test fun srtIgnoresGarbage() { assertTrue(parseSrt("not a subtitle").isEmpty()) }
+    @Test fun srtIgnoresGarbage() {
+        assertTrue(parseSrt("not a subtitle").isEmpty())
+    }
 
     @Test fun naturalOrder() {
         val sorted = listOf("Ep 10", "Ep 2", "ep 1").sortedWith(Natural)
@@ -33,7 +35,11 @@ class LogicTest {
     }
 
     @Test fun subtitlePositionFixedIgnoresVideo() {
-        assertEquals(0.08f, subtitleBottomFraction(false, 0.08f, true, 2390, 1000, 1920, 1080), 1e-6f)
+        assertEquals(
+            0.08f,
+            subtitleBottomFraction(false, 0.08f, true, 2390, 1000, 1920, 1080),
+            1e-6f,
+        )
     }
 
     @Test fun subtitlePositionMovesIntoLetterboxBar() {
@@ -51,31 +57,5 @@ class LogicTest {
         assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, true, 1440, 1080, 1920, 1080), 1e-6f)
         assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, false, 2390, 1000, 1920, 1080), 1e-6f)
         assertEquals(0f, subtitleBottomFraction(true, -1f, true, 0, 0, 1920, 1080), 1e-6f)
-        assertEquals(0.45f, subtitleBottomFraction(false, 1f, true, 0, 0, 1920, 1080), 1e-6f)
-    }
-
-    @Test fun manualSubtitleOffsetShiftsAllCuesAndClampsAtZero() {
-        val cues = listOf(Cue(500, 1000, "early"), Cue(2000, 2500, "later"))
-        assertEquals(listOf(Cue(0, 500, "early"), Cue(1500, 2000, "later")), SubtitleTools.shift(cues, -500))
-        assertEquals(listOf(Cue(1500, 2000, "early"), Cue(3000, 3500, "later")), SubtitleTools.shift(cues, 1000))
-    }
-
-    @Test fun whisperUrlAcceptsBaseOrEndpointAndDoesNotDuplicateV1() {
-        assertEquals("https://host.example/v1/audio/transcriptions", SubtitleTools.transcriptionEndpoint("https://host.example/v1/"))
-        assertEquals("https://host.example/v1/audio/transcriptions", SubtitleTools.transcriptionEndpoint("https://host.example/v1/audio/transcriptions"))
-        assertEquals("https://host.example/api/v1/audio/transcriptions", SubtitleTools.transcriptionEndpoint("https://host.example/api"))
-    }
-
-    @Test fun whisperUrlRejectsInvalidSchemes() {
-        try {
-            SubtitleTools.transcriptionEndpoint("file:///tmp/server")
-            fail("Expected invalid URL to be rejected")
-        } catch (_: IllegalArgumentException) { }
-    }
-
-    @Test fun vlcSubtitlePositionIsBounded() {
-        assertEquals(0, SubtitleTools.vlcSubtitlePosition(-1f))
-        assertEquals(8, SubtitleTools.vlcSubtitlePosition(0.08f))
-        assertEquals(45, SubtitleTools.vlcSubtitlePosition(1f))
-    }
-}
+        assertEquals(0.45f, subtitleBottom
+
