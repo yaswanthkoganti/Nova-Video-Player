@@ -1,23 +1,40 @@
 package com.nova.player.engine
 
-/**
- * Bottom padding (as a fraction of view height) for subtitles.
- *
- * Fixed mode: [base] measured from the view bottom.
- * Auto mode (only meaningful when the video is letterboxed with "Fit"):
- *  - thick black bar below the video  -> subtitles are centred inside that bar, so they never cover the picture
- *  - thin / no bar                    -> [base] is measured from the bottom edge of the *video*, not the screen
- */
 fun subtitleBottomFraction(
-    auto: Boolean, base: Float, fit: Boolean,
-    videoW: Int, videoH: Int, viewW: Int, viewH: Int,
+    auto: Boolean,
+    base: Float,
+    fit: Boolean,
+    videoW: Int,
+    videoH: Int,
+    viewW: Int,
+    viewH: Int,
 ): Float {
-    if (!auto || !fit || videoW <= 0 || videoH <= 0 || viewW <= 0 || viewH <= 0) return base
-    val va = videoW / videoH.toFloat()
-    val wa = viewW / viewH.toFloat()
-    if (va <= wa) return base                       // pillarboxed or exact fit: no bar under the picture
-    val shownH = viewW / va
-    val bar = ((viewH - shownH) / 2f / viewH).coerceIn(0f, 0.5f)   // one bar, as a fraction of view height
-    val textH = 0.07f
-    return if (bar >= textH + 0.02f) ((bar - textH) / 2f).coerceAtLeast(0.02f) else bar + base
+    val safeBase = base.coerceIn(0f, 0.45f)
+    if (!auto || !fit || videoW <= 0 || videoH <= 0 ||
+        viewW <= 0 || viewH <= 0
+    ) {
+        return safeBase
+    }
+
+    val videoAspect = videoW / videoH.toFloat()
+    val viewAspect = viewW / viewH.toFloat()
+
+    if (videoAspect <= viewAspect) {
+        return safeBase
+    }
+
+    val displayedHeightFraction =
+        (viewAspect / videoAspect).coerceIn(0f, 1f)
+
+    val bottomBar =
+        ((1f - displayedHeightFraction) / 2f).coerceIn(0f, 0.5f)
+
+    val textHeight = 0.07f
+    val padding = if (bottomBar >= textHeight + 0.02f) {
+        (bottomBar - textHeight) / 2f
+    } else {
+        bottomBar + safeBase
+    }
+
+    return padding.coerceIn(0f, 0.5f)
 }
