@@ -1,46 +1,69 @@
 package com.nova.player.service
 
-import android.app.Service
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
-import android.os.IBinder
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import com.nova.player.engine.Media3Engine
-import com.nova.player.engine.VlcEngine
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.nova.player.PlayerActivity
 
-/**
- * Background audio playback service
- *
- * Allows playback to continue when the app is in the background,
- * supports media buttons and notification controls.
- */
+object PlaybackHolder {
+    @Volatile var player: Player? = null
+}
+
+/** Exposes the running ExoPlayer to a MediaSession so playback survives leaving the app (notification + lock screen). */
 class PlaybackService : MediaSessionService() {
-
-    private var media3Engine: Media3Engine? = null
-    private var vlcEngine: VlcEngine? = null
+    private var session: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
-
-        // Initialize engines if needed
-        media3Engine = Media3Engine(applicationContext)
-        vlcEngine = VlcEngine(applicationContext)
-
-        media3Engine?.setBackgroundPlayService(this)
+        val p = PlaybackHolder.player
+        if (p == null) { stopSelf(); return }
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, p).setSessionActivity(open).build()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Keep service running for background playback
-        return Service.START_STICKY
-    }
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
-    override fun onBind(intent: Intent): IBinder? {
-        return super.onBind(intent)
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (PlaybackHolder.player?.playWhenReady != true) stopSelf()
     }
 
     override fun onDestroy() {
-        // Cleanup engines
-        media3Engine?.stop()
-        vlcEngine?.stop()
+        session?.release(); session = null
         super.onDestroy()
+    }
+}
+
+object BackgroundAudio {
+    private var future: ListenableFuture<MediaController>? = null
+
+    fun start(ctx: Context, p: ExoPlayer) {
+        PlaybackHolder.player = p
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+        if (future == null) {
+            future = MediaController.Builder(ctx, SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))).buildAsync()
+        }
+    }
+
+    fun stop(ctx: Context) {
+        (PlaybackHolder.player as? ExoPlayer)?.let { p ->
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
+        }
+        future?.let { MediaController.releaseFuture(it) }
+        future = null
+        PlaybackHolder.player = null
+        ctx.stopService(Intent(ctx, PlaybackService::class.java))
     }
 }

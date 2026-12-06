@@ -1,170 +1,86 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("com.google.devtools.ksp")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 android {
     namespace = "com.nova.player"
     compileSdk = 35
-
     defaultConfig {
         applicationId = "com.nova.player"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        vectorDrawables {
-            useSupportLibrary = true
-        }
-
-        // ABI splits for optimal native lib handling
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-        }
+        versionName = "0.1.0"
     }
-
+    // libVLC is big: ship per-ABI APKs + one universal
+    splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a", "x86_64"); isUniversalApk = true } }
     buildTypes {
         release {
             isMinifyEnabled = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-        }
-        debug {
-            isMinifyEnabled = false
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
-    buildFeatures {
-        compose = true
-    }
-
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.15"
-    }
-
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true }
+    testOptions { unitTests.isReturnDefaultValues = true }
     packaging {
-        resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-            excludes += "**/okhttp3/**"
-        }
-
-        jniLibs {
-            useLegacyPackaging = true
-            pickFirsts += listOf(
-                "lib/arm64-v8a/libopenjp2.so",
-                "lib/armeabi-v7a/libopenjp2.so",
-                "lib/x86/libopenjp2.so",
-                "lib/x86_64/libopenjp2.so"
-            )
-        }
+        jniLibs.pickFirsts += setOf("**/libc++_shared.so", "**/libjnidispatch.so")
+        resources.excludes += setOf(
+            "META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST",
+            "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/versions/**", "META-INF/*.SF", "META-INF/*.RSA"
+        )
     }
 }
 
 dependencies {
-    // Compose BOM
-    val composeBom = platform("androidx.compose:compose-bom:${project.ext.get("composeVersion")}")
-    implementation(composeBom)
-    androidTestImplementation(composeBom)
-
-    // Material 3 (Expressive is now part of Material3)
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
-
-    // Activity & Navigation
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.navigation:navigation-compose:2.8.4")
-
-    // Lifecycle
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
-    implementation("androidx.lifecycle:lifecycle-service:2.8.6")
-
-    // Accompanist (merged into Compose libraries mostly)
-    implementation("com.google.accompanist:accompanist-pager:0.36.0")
-    implementation("com.google.accompanist:accompanist-permissions:0.36.0")
-    implementation("com.google.accompanist:accompanist-pager-indicators:0.36.0")
-    implementation("com.google.accompanist:accompanist-systemuicontroller:0.36.0")
-
-    // Media3 (ExoPlayer)
-    val media3Version = project.ext.get("media3Version")
-    implementation("androidx.media3:media3-ui:$media3Version")
-    implementation("androidx.media3:media3-exoplayer:$media3Version")
-    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
-    implementation("androidx.media3:media3-exoplayer-rtsp:$media3Version")
-    implementation("androidx.media3:media3-common:$media3Version")
-
-    // libVLC (from VideoLAN Maven; keep the artifact coordinate used by the last successful build)
+    val media3 = "1.4.1"
+    implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3")
+    implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-effect:$media3")      // GPU video enhancement
+    implementation("androidx.media3:media3-session:$media3")     // background audio + notification
     implementation("org.videolan.android:libvlc-all:3.6.0")
 
-    // Room Database
-    val roomVersion = project.ext.get("roomVersion")
-    implementation("androidx.room:room-runtime:$roomVersion")
-    implementation("androidx.room:room-ktx:$roomVersion")
-    ksp("androidx.room:room-compiler:$roomVersion")
-
-    // DataStore
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-
-    // Coil for image loading
-    implementation("io.coil-kt:coil-compose:2.7.0")
-    implementation("io.coil-kt:coil-video:2.7.0")
-
-    // jcifs-ng for SMB
-    implementation("com.github.smb-technologies:jcifs-ng:2.1.8")
-    implementation("commons-io:commons-io:2.16.1")
-
-    // Chromecast
-    implementation("androidx.mediarouter:mediarouter:1.6.0")
-    implementation("com.google.android.gms:play-services-cast-framework:21.4.0")
-    implementation("org.nanohttpd:nanohttpd-websocket:2.3.1")
+    // Chromecast + local HTTP server for casting local files
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.3")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
 
-    // Vosk for offline speech recognition
-    implementation("com.github.k2-fsa:vosk-android:0.3.47")
-    implementation("net.java.dev.jna:jna:5.14.0")
-    implementation("net.java.dev.jna:jna-platform:5.14.0")
+    // SMB browsing
+    implementation("eu.agno3.jcifs:jcifs-ng:2.1.10")
+    implementation("org.slf4j:slf4j-android:1.7.36")
 
-    // ML Kit for translation
-    implementation("com.google.mlkit:translate:19.1.3")
+    // On-device speech recognition (Vosk) + on-device translation (ML Kit)
+    implementation("com.alphacephei:vosk-android:0.3.47")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 
-    // OpenSubtitles API
-    implementation("com.squareup.retrofit2:retrofit:2.11.0")
-    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
-    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    // Material 3 Expressive (MaterialExpressiveTheme, MotionScheme.expressive, LoadingIndicator, flexible app bars)
+    implementation("androidx.compose.material3:material3:1.4.0-alpha10")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+    implementation("androidx.core:core-ktx:1.13.1")
 
-    // Unit Tests
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-video:2.7.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.mockito:mockito-core:5.14.2")
-    testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
-    testImplementation("androidx.test:core-ktx:1.5.0")
-    testImplementation("androidx.room:room-testing:$roomVersion")
-
-    // Coroutines
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-}
-
-// ProGuard rules for native libraries and obfuscation
-android {
-    packagingOptions.resources.excludes += listOf(
-        "META-INF/*.kotlin_module",
-        "okhttp3/**",
-        "**/annotations.jar"
-    )
 }

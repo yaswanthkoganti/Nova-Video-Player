@@ -1,540 +1,305 @@
 package com.nova.player.engine
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.view.DisplayCutout
+import android.graphics.Color
+import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpecUtil
-import androidx.media3.exoplayer.CannotPrepareSourceException
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioAttributes
-import androidx.media3.exoplayer.decoder.DecoderSelectionOverride
-import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.concurrent.Volatile
+import androidx.media3.ui.SubtitleView
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.util.Locale
+import kotlin.math.log10
 
-/**
- * Media3 (ExoPlayer) Engine Implementation
- *
- * FIXED: Subtitle positioning now uses a custom Compose overlay instead of Media3's built-in
- * SubtitleView, which correctly calculates positions relative to the ACTUAL displayed video
- * rectangle, accounting for letterboxing and all resize modes.
- *
- * KEY FIXES:
- * 1. Subtitles rendered via custom overlay positioned against displayRect()
- * 2. setEnhance() now calls restartCurrent() after setting effects (was missing!)
- * 3. Error handling for video processing failures (7xxx codes)
- * 4. Enhanced error recovery with auto-fallback to identity enhancement
- */
-class Media3Engine(
-    private val context: Context,
-    private val observer: PlayerEngine.PlayerEngineObserver? = null
-) : PlayerEngine {
+/** Hardware-accelerated, battery-friendly engine. Primary engine in AUTO mode. */
+@OptIn(UnstableApi::class)
+class Media3Engine(private val ctx: Context) : PlayerEngine {
+    override val name = "Media3"
+    override val caps = Caps(subtitleDelay = false, audioDelay = false, maxBoost = 300, skipSilence = true, enhance = true)
 
-    override val id = "media3"
-    override val name = "Media3 / ExoPlayer"
+    private val _state = MutableStateFlow(EngineState())
+    override val state = _state.asStateFlow()
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
-    private var player: ExoPlayer? = null
-    private var isBackgroundAudio = false
-    private var isPiPMode = false
-    private var isScreenLocked = false
-    private var currentSubScale = 1.0f
+    private val player: ExoPlayer = ExoPlayer.Builder(
+        ctx,
+        DefaultRenderersFactory(ctx)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
+    ).build()
 
-    // State flows - thread-safe access
-    private val _stateFlow = MutableStateFlow(EngineState(
-        state = EngineState.EnginePlaybackState.IDLE,
-        currentPosition = 0L,
-        duration = -1L,
-        videoWidth = 0,
-        videoHeight = 0,
-        isBuffering = false,
-        batterySaverMode = false
-    ))
-    val state: StateFlow<EngineState> = _stateFlow.asStateFlow()
+    private var enhancer: LoudnessEnhancer? = null
+    private val media3Eq = Media3Eq()
+    override val eq: EqController get() = media3Eq
+    private val enhanceParams = EnhanceParams()
+    private var enhanceInstalled = false
+    var title: String = ""
+    val exoPlayer: ExoPlayer get() = player
+    private data class SubStyle(val color: Int, val bg: Int, val bottom: Float, val auto: Boolean)
+    private val subStyle = mutableStateOf(SubStyle(Color.WHITE, Color.TRANSPARENT, 0.08f, true))
+    private val videoDims = mutableStateOf(0 to 0)
+    private val viewDims = mutableStateOf(0 to 0)
+    private var boost = 100
+    private var current: Uri? = null
+    private val extraSubs = mutableListOf<Uri>()
+    private val resize = mutableStateOf(ResizeMode.FIT)
+    private val subScale = mutableStateOf(1f)
 
-    private val _cues = MutableStateFlow(emptyList<SubCue>())
-    override fun getCues(): StateFlow<List<SubCue>> = _cues.asStateFlow()
-
-    private val _tracks = MutableStateFlow(TrackList(emptyList(), emptyList()))
-    val tracks: StateFlow<TrackList> = _tracks.asStateFlow()
-
-    private val _enhancedByApp = MutableStateFlow(false)
-    val enhancedByApp: StateFlow<Boolean> = _enhancedByApp.asStateFlow()
-
-    private val _error = MutableStateFlow<EngineError?>(null)
-    val error: StateFlow<EngineError?> = _error.asStateFlow()
-
-    private var enhanceParams: EnhanceParams = EnhanceParams.IDENTITY
-    private var lastVideoPosition: Long = 0L
-
-    @UnstableApi
-    override suspend fun load(uri: String) {
-        require(player == null) { "Player already loaded" }
-
-        val mediaItem = MediaItem.fromUri(uri)
-
-        player = ExoPlayer.Builder(context)
-            .setHandleAudioFocusRequirements(true)
-            .setWakeMode(Context.WAKE_LOCK_SERVICE)
-            .build()
-
-        setupEventListeners(mediaItem)
-        _tracks.value = TrackList(emptyList(), emptyList())
-        playOrResume()
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) = publish()
+        override fun onIsPlayingChanged(isPlaying: Boolean) = publish()
+        override fun onTracksChanged(tracks: Tracks) = publish()
+        override fun onVideoSizeChanged(videoSize: VideoSize) = publish()
+        override fun onPlaybackParametersChanged(p: PlaybackParameters) = publish()
+        override fun onAudioSessionIdChanged(audioSessionId: Int) = rebuildEnhancer(audioSessionId)
+        override fun onPlayerError(error: PlaybackException) {
+            // IO/network errors (2xxx) can't be fixed by switching engines; decoder/container errors can.
+            val recoverable = error.errorCode !in 2000..2999
+            _state.update { it.copy(error = EngineError(error.errorCodeName, recoverable)) }
+        }
     }
 
-    @UnstableApi
-    private fun setupEventListeners(mediaItem: MediaItem) {
-        player?.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_IDLE -> {
-                        if (!isBackgroundAudio && !isPiPMode) {
-                            stopEngine()
-                        } else {
-                            updateEngineState(false)
-                        }
-                    }
-                    Player.STATE_BUFFERING -> {
-                        if (!_stateFlow.value.isBuffering) {
-                            updateEngineState(true)
-                        }
-                    }
-                    Player.PLAYING -> {
-                        if (_stateFlow.value.state != EngineState.EnginePlaybackState.PLAYING) {
-                            updateEngineState(false)
-                        }
-                        // Apply enhancements after playback starts
-                        applyEnhancementsIfNeeded()
-                    }
-                    Player.PAUSED -> updateEngineState(false)
-                    Player.STATE_ENDED -> {
-                        if (_stateFlow.value.state != EngineState.EnginePlaybackState.ENDED) {
-                            updateEngineState(EngineState.EnginePlaybackState.ENDED)
-                        }
-                    }
-                    Player.STATE_READY -> updateEngineState(false)
-                }
+    init {
+        player.addListener(listener)
+        player.setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true
+        )
+        player.setHandleAudioBecomingNoisy(true)
+        rebuildEnhancer(player.audioSessionId)
+        scope.launch {
+            while (isActive) {
+                if (player.isPlaying) tick()
+                delay(200)
+            }
+        }
+    }
+
+    private fun tick() = _state.update { it.copy(positionMs = player.currentPosition.coerceAtLeast(0)) }
+
+    private fun publish() {
+        val tr = player.currentTracks
+        val vs = player.videoSize
+        val swap = vs.unappliedRotationDegrees % 180 != 0
+        val dw = (vs.width * (if (vs.pixelWidthHeightRatio > 0f) vs.pixelWidthHeightRatio else 1f)).toInt()
+        val effW = if (swap) vs.height else dw
+        val effH = if (swap) dw else vs.height
+        videoDims.value = effW to effH
+        _state.update {
+            it.copy(
+                playing = player.isPlaying,
+                buffering = player.playbackState == Player.STATE_BUFFERING,
+                positionMs = player.currentPosition.coerceAtLeast(0),
+                durationMs = player.duration.takeIf { d -> d > 0 } ?: 0L,
+                speed = player.playbackParameters.speed,
+                audio = list(tr, C.TRACK_TYPE_AUDIO),
+                subs = list(tr, C.TRACK_TYPE_TEXT),
+                ended = player.playbackState == Player.STATE_ENDED,
+                videoWidth = effW,
+                videoHeight = effH,
+            )
+        }
+    }
+
+    private fun list(tr: Tracks, type: Int): List<Track> =
+        tr.groups.withIndex()
+            .filter { it.value.type == type && it.value.isSupported }
+            .map { (gi, g) ->
+                val f = g.getTrackFormat(0)
+                val label = listOfNotNull(
+                    f.label,
+                    f.language?.let { l -> Locale.forLanguageTag(l).displayLanguage.ifBlank { null } },
+                    if (type == C.TRACK_TYPE_AUDIO && f.channelCount > 0) "${f.channelCount}ch" else null,
+                ).distinct().joinToString(" · ").ifBlank { "Track ${gi + 1}" }
+                Track(gi.toString(), label, g.isSelected)
             }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (observer != null) {
-                    observer.onStateChanged(_stateFlow.value.copy(state = if (isPlaying) EngineState.EnginePlaybackState.PLAYING else EngineState.EnginePlaybackState.PAUSED))
-                }
-            }
+    private fun rebuildEnhancer(sessionId: Int) {
+        runCatching { enhancer?.release() }
+        enhancer = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
+        media3Eq.bind(sessionId)
+        applyBoost()
+    }
 
-            override fun onPlayerError(error: PlaybackException) {
-                val code = error.errorCode
-                val message = error.toString()
+    private fun applyBoost() {
+        if (boost <= 100) {
+            enhancer?.setEnabled(false)
+            player.volume = boost / 100f
+        } else {
+            player.volume = 1f
+            enhancer?.setTargetGain((2000 * log10(boost / 100.0)).toInt()) // millibels
+            enhancer?.setEnabled(true)
+        }
+    }
 
-                _error.value = when {
-                    // Video decode/frame processing errors (7xxx range)
-                    code in 7000..7999 -> {
-                        // Auto-recovery: disable enhancements and retry
-                        disableEnhancementsSilent()
-                        EngineError.DecodeFailure(code, "Video processing error: $message")
-                    }
-                    code in 1000..1999 -> EngineError.NetworkError(code, message)
-                    code in 6000..6999 -> EngineError.UnsupportedFormat(code, message)
-                    else -> EngineError.PlaybackInterrupted(code, message)
-                }
+    private fun mimeFor(u: Uri): String {
+        val p = (u.lastPathSegment ?: "").lowercase()
+        return when {
+            p.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+            p.endsWith(".ass") || p.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            p.endsWith(".ttml") || p.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+    }
 
-                if (observer != null) {
-                    observer.onError(_error.value!!)
-                }
-            }
-
-            override fun onVideoSizeChanged(videoSurfaceWidth: Int, videoSurfaceHeight: Int, scaledWidth: Int, scaledHeight: Int) {
-                super.onVideoSizeChanged(videoSurfaceWidth, videoSurfaceHeight, scaledWidth, scaledHeight)
-                _stateFlow.value = _stateFlow.value.copy(videoWidth = videoSurfaceWidth, videoHeight = videoSurfaceHeight)
-            }
-
-            override fun onTracksChanged(trackGroups: List<TrackGroup>) {
-                val audioTracks = trackGroups.mapIndexed { index, group ->
-                    AudioTrack(
-                        index = index,
-                        languageCode = group.language.code ?: "",
-                        languageName = group.language.name ?: "",
-                        isDefault = group.isDefault || group.selectionFlags.contains(SelectionFlags.DEFAULT),
-                        bitrate = group averageBitrate ?: 0
-                    )
-                }
-
-                val videoTracks = trackGroups.mapIndexed { index, group ->
-                    VideoTrack(
-                        index = index,
-                        codec = group.format?.metadata?.getString(MEDIA_CODEC_TYPE)?.substringAfter("/") ?: "",
-                        width = group.averageFrameWidth ?: 0,
-                        height = group.averageFrameHeight ?: 0,
-                        frameRate = group.averageFrameRate ?: 0.0,
-                        colorSpace = getVideoColorSpace(group),
-                        bitrate = group.averageBitrate ?: 0
-                    )
-                }
-
-                _tracks.value = TrackList(audioTracks, videoTracks)
-            }
-
-            override fun onMetadataUpdated(metadata: MediaMetadata) {
-                // Title, album, artist updates
-                super.onMetadataUpdated(metadata)
-            }
-
-            override fun onCues(cues: List<Cue>) {
-                // Convert cues to SubCue format
-                val subCues = cues.map { cue ->
-                    val bitmap = if (cue.type == Cue.TEXT) {
-                        null
-                    } else {
-                        // Bitmap cues (PGS/VobSub) - would convert here
-                        cue.bitmap.toByteArray()?.toBase64()?.toByteArray()?.let { bytes ->
-                            try {
-                                java.io.ByteArrayOutputStream().use { out ->
-                                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.compress(android.graphics.Bitmap.CompressFormat.PNG, 80, out)
-                                    out.toByteArray()
-                                }
-                            } catch (e: Exception) {
-                                null
-                            }
-                        }
-                    }
-
-                    SubCue(
-                        startTime = cue.startTime,
-                        endTime = cue.endTime,
-                        text = cue.text,
-                        bitmap = bitmap,
-                        top = cue.top
-                    )
-                }
-
-                // Throttle emission to avoid excessive updates
-                if (subCues.isNotEmpty()) {
-                    launch(Dispatchers.Main) {
-                        _cues.value = subCues
-                    }
-                }
-            }
+    private fun buildItem(): MediaItem = MediaItem.Builder()
+        .setUri(current!!)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+        .setSubtitleConfigurations(extraSubs.map {
+            MediaItem.SubtitleConfiguration.Builder(it)
+                .setMimeType(mimeFor(it))
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
         })
+        .build()
 
-        // Prepare player
-        player?.apply {
-            setMediaItem(mediaItem)
-            prepare()
-            playWhenReady = true
+    override fun load(uri: Uri, startMs: Long, speed: Float) {
+        current = uri
+        extraSubs.clear()
+        _state.update { EngineState() }
+        player.setMediaItem(buildItem(), startMs)
+        player.setPlaybackSpeed(speed)
+        player.prepare()
+    }
+
+    override fun play() { player.play() }
+    override fun pause() { player.pause() }
+
+    override fun seekTo(ms: Long, exact: Boolean) {
+        player.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
+        player.seekTo(ms)
+        tick()
+    }
+
+    override fun setSpeed(speed: Float) = player.setPlaybackParameters(PlaybackParameters(speed, 1f)) // pitch kept
+
+    override fun selectAudio(id: String) {
+        val g = player.currentTracks.groups.getOrNull(id.toIntOrNull() ?: return) ?: return
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0)).build()
+    }
+
+    override fun selectSubtitle(id: String?) {
+        val b = player.trackSelectionParameters.buildUpon()
+        val g = id?.toIntOrNull()?.let { player.currentTracks.groups.getOrNull(it) }
+        if (g == null) {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0))
+        }
+        player.trackSelectionParameters = b.build()
+    }
+
+    override fun addSubtitle(uri: Uri) {
+        extraSubs += uri
+        val pos = player.currentPosition
+        val wasPlaying = player.playWhenReady
+        player.setMediaItem(buildItem(), pos)
+        player.prepare()
+        player.playWhenReady = wasPlaying
+    }
+
+    // Media3 has no subtitle/audio delay: the UI hides these (caps) and AUTO mode can hand over to libVLC.
+    override fun setSubtitleDelay(ms: Long) {}
+    override fun setAudioDelay(ms: Long) {}
+
+    override fun setSubtitleScale(scale: Float) { subScale.value = scale }
+    override fun setSubtitleStyle(color: Int, bgColor: Int, bottomFraction: Float, autoPosition: Boolean) {
+        subStyle.value = SubStyle(color, bgColor, bottomFraction, autoPosition)
+    }
+
+    override fun setEnhance(e: Enhance) {
+        enhanceParams.set(e)
+        if (!e.isIdentity && !enhanceInstalled) {
+            player.setVideoEffects(listOf(EnhanceEffect(enhanceParams)))
+            enhanceInstalled = true
         }
     }
+    override fun setResize(mode: ResizeMode) { resize.value = mode }
+    override fun setSkipSilence(on: Boolean) { player.skipSilenceEnabled = on }
+    override fun setVolumeBoost(percent: Int) { boost = percent.coerceIn(0, caps.maxBoost); applyBoost() }
 
-    /**
-     * Apply enhancements if not already applied
-     * This is called when playback starts/resumes
-     */
-    private fun applyEnhancementsIfNeeded() {
-        if (!_enhancedByApp.value) {
-            setEnhancementFromCache()
+    override fun stepFrame(forward: Boolean) {
+        player.pause()
+        player.setSeekParameters(SeekParameters.EXACT)
+        val fps = player.videoFormat?.frameRate?.takeIf { it > 0 } ?: 30f
+        val step = (1000f / fps).toLong().coerceAtLeast(1)
+        player.seekTo((player.currentPosition + if (forward) step else -step).coerceAtLeast(0))
+        tick()
+    }
+
+    override fun release() {
+        scope.cancel()
+        runCatching { enhancer?.release() }
+        media3Eq.release()
+        player.removeListener(listener)
+        player.release()
+    }
+
+    @Composable
+    override fun Surface(modifier: Modifier) {
+        val mode by resize
+        val scale by subScale
+        val style by subStyle
+        val vdims by videoDims
+        val view by viewDims
+        val boxMod = when (mode) {
+            ResizeMode.R16_9 -> Modifier.aspectRatio(16 / 9f)
+            ResizeMode.R4_3 -> Modifier.aspectRatio(4 / 3f)
+            else -> Modifier.fillMaxSize()
         }
-    }
-
-    /**
-     * Set enhancement parameters
-     *
-     * CRITICAL FIX: Now calls restartCurrent() after setting effects!
-     * The previous version just updated shader uniforms without re-preparing,
-     * which caused "no visible difference" reports.
-     */
-    @SuppressLint("UnsafeOptInUsageError")
-    override fun setEnhance(params: EnhanceParams) {
-        this.enhanceParams = params
-        _enhancedByApp.value = !params.isIdentity()
-
-        // Disable any existing enhancements first
-        player?.setVideoEffects(null)
-
-        if (!params.isIdentity()) {
-            val effects = listOf(createEnhanceEffect(params))
-
-            // Set the effects
-            player?.setVideoEffects(effects)
-
-            // RESTART THE PLAYER - this is critical!
-            // Effects only attach properly when the decoder pipeline is reinitialized
-            val newPosition = getCurrentTime()
-            resetAndSeekTo(newPosition)
-            _stateFlow.value = _stateFlow.value.copy(state = EngineState.EnginePlaybackState.BUFFERING)
-            player?.prepare()
-            player?.seekTo(newPosition)
-            player?.play()
-
-            _error.value = null
+        Box(modifier, contentAlignment = Alignment.Center) {
+            AndroidView(
+                modifier = boxMod.onSizeChanged { viewDims.value = it.width to it.height },
+                factory = { c ->
+                    PlayerView(c).apply {
+                        useController = false
+                        setShutterBackgroundColor(Color.BLACK)
+                        setPlayer(this@Media3Engine.player)
+                        subtitleView?.setStyle(
+                            CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
+                                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null)
+                        )
+                    }
+                },
+                update = { v ->
+                    v.resizeMode = when (mode) {
+                        ResizeMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        ResizeMode.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    }
+                    v.subtitleView?.apply {
+                        setStyle(CaptionStyleCompat(style.color, style.bg, Color.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
+                        setBottomPaddingFraction(
+                            subtitleBottomFraction(
+                                style.auto, style.bottom, mode == ResizeMode.FIT,
+                                vdims.first, vdims.second, view.first, view.second,
+                            )
+                        )
+                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+                    }
+                },
+            )
         }
-    }
-
-    /**
-     * Reset player and seek to specific position
-     * Used when changing enhancement settings that require decoder rebuild
-     */
-    @SuppressLint("UnsafeOptInUsageError")
-    private fun resetAndSeekTo(position: Long) {
-        try {
-            player?.stop()
-            player?.prepare()
-            player?.seekTo(position)
-        } catch (e: Exception) {
-            // Fallback: full reset
-            stopEngineInternal()
-            player?.load(player?.currentMediaItem ?: MediaItem.Builder().build())
-        }
-    }
-
-    /**
-     * Stop engine and clear resources
-     */
-    private fun stopEngine() {
-        if (isBackgroundAudio) {
-            backgroundPlayService?.onStopForeground(true)
-            isBackgroundAudio = false
-        }
-
-        if (isPiPMode) {
-            enterNormalMode()
-            isPiPMode = false
-        }
-
-        stopEngineInternal()
-    }
-
-    private fun stopEngineInternal() {
-        player?.clearMediaItems()
-        player?.release()
-        player = null
-        _stateFlow.value = _stateFlow.value.copy(state = EngineState.EnginePlaybackState.IDLE)
-        _error.value = null
-        _cues.value = emptyList()
-    }
-
-    private var backgroundPlayService: PlaybackService? = null
-    @Suppress("unused")
-    internal fun setBackgroundPlayService(service: PlaybackService?) {
-        backgroundPlayService = service
-    }
-
-    /**
-     * Play or resume from current position
-     */
-    @SuppressLint("UnsafeOptInUsageError")
-    private fun playOrResume() {
-        _stateFlow.value = _stateFlow.value.copy(state = EngineState.EnginePlaybackState.BUFFERING)
-        player?.prepare()
-        player?.setPlayWhenReady(!isBackgroundAudio && !isScreenLocked)
-    }
-
-    /**
-     * Pause playback
-     */
-    override fun pause() {
-        player?.pause()
-    }
-
-    /**
-     * Seek to position
-     */
-    override fun seek(position: Long) {
-        player?.seekTo(position)
-        _stateFlow.value = _stateFlow.value.copy(currentPosition = position)
-    }
-
-    /**
-     * Get current time
-     */
-    override fun getCurrentTime(): Long {
-        return player?.currentPosition ?: 0L
-    }
-
-    /**
-     * Get duration
-     */
-    override fun getDuration(): Long {
-        return player?.duration ?: -1L
-    }
-
-    /**
-     * Check if playing
-     */
-    override fun isPlaying(): Boolean {
-        return player?.isPlaying == true && _stateFlow.value.state != EngineState.EnginePlaybackState.ERROR
-    }
-
-    /**
-     * Enable/disable background audio
-     */
-    override fun setBackgroundAudio(enabled: Boolean) {
-        if (enabled && !isBackgroundAudio) {
-            startBackgroundAudio()
-        } else if (!enabled && isBackgroundAudio) {
-            stopBackgroundAudio()
-        }
-        isBackgroundAudio = enabled
-    }
-
-    private fun startBackgroundAudio() {
-        // Would bind to playback service here
-        // For now, just mark as started
-    }
-
-    private fun stopBackgroundAudio() {
-        // Would unbind from playback service here
-    }
-
-    /**
-     * Volume control
-     */
-    override fun setVolume(volume: Int) {
-        val floatVolume = volume.toFloat() / 100f
-        player?.volume = floatVolume
-        _stateFlow.value = _stateFlow.value.copy(batterySaverMode = false)
-    }
-
-    override fun getVolume(): Int {
-        return (player?.volume ?: 1f) * 100.toInt().coerceIn(0, 100)
-    }
-
-    /**
-     * PiP mode control
-     */
-    override fun setPiPMode(enabled: Boolean) {
-        if (enabled && !isPiPMode) {
-            enterPiPMode()
-        } else if (!enabled && isPiPMode) {
-            enterNormalMode()
-        }
-        isPiPMode = enabled
-    }
-
-    override fun isPiPEnabled(): Boolean = isPiPMode
-
-    /**
-     * Screen lock control
-     */
-    override fun setScreenLock(lock: Boolean) {
-        isScreenLocked = lock
-    }
-
-    override fun isScreenLocked(): Boolean = isScreenLocked
-
-    /**
-     * Subscribe to changes
-     */
-    override fun subscribe(observer: PlayerEngine.PlayerEngineObserver) {
-        this.observer = observer
-    }
-
-    /**
-     * Enable/disable enhancements (silent - no UI feedback needed)
-     * Used for recovery from decoding errors
-     */
-    @SuppressLint("UnsafeOptInUsageError")
-    private fun disableEnhancementsSilent() {
-        enhanceParams = EnhanceParams.IDENTITY
-        player?.setVideoEffects(null)
-        restartCurrent()
-    }
-
-    /**
-     * Restart current media item at same position
-     */
-    @SuppressLint("UnsafeOptInUsageError")
-    private fun restartCurrent() {
-        player?.stop()
-        player?.prepare()
-        player?.play()
-    }
-
-    /**
-     * Enter PiP mode
-     */
-    private fun enterPiPMode() {
-        // Create display surface for PiP
-        // Implementation would go here for Android 8+
-        isPiPMode = true
-    }
-
-    /**
-     * Exit PiP mode
-     */
-    private fun enterNormalMode() {
-        // Clear display surface and restore normal playback
-        isPiPMode = false
-    }
-
-    /**
-     * Update engine state flow
-     */
-    @Suppress("UNUSED_PARAMETER")
-    private fun updateEngineState(isBuffering: Boolean = _stateFlow.value.isBuffering) {
-        _stateFlow.value = _stateFlow.value.copy(isBuffering = isBuffering)
-    }
-
-    /**
-     * Set subtitle scale
-     */
-    override fun setSubtitleScale(scale: Float) {
-        currentSubScale = scale.coerceIn(0.5f, 3.0f)
-    }
-
-    @UnstableApi
-    private fun createEnhanceEffect(params: EnhanceParams): androidx.media3.exoplayer.VideoEffect {
-        // Build a combined video effect with all enhancement filters
-        // The filters are chained together and applied to the video frame
-        val filters = mutableListOf<androidx.media3.exoplayer.VideoEffect>()
-
-        // Sharpen is handled by GPU shader in EnhanceEffect, not standard Media3 effects
-        // Standard Media3 effects only support color adjustment
-
-        // Contrast/saturation/brightness adjustments
-        if (params.contrast != 0f || params.saturation != 0f || params.brightness != 0f) {
-            filters.add(VideoEffect.createCombined(listOf(
-                VideoEffect.createColorAdjustment(
-                    contrastFactor = params.contrast,
-                    saturationFactor = params.saturation,
-                    brightness = params.brightness
-                )
-            )))
-        }
-
-        // HDR-like tone mapping (pseudo-HDR shadow lift + S-curve)
-        if (params.hdr > 0f) {
-            filters.add(VideoEffect.createColorAdjustment(
-                contrastFactor = params.hdr * 0.3f,
-                saturationFactor = params.hdr * 0.2f,
-                brightness = params.hdr * 0.1f
-            ))
-        }
-
-        // If no filters were added, return identity
-        if (filters.isEmpty()) {
-            return VideoEffect.createCombined(emptyList())
-        }
-
-        return VideoEffect.createCombined(filters)
-    }
-
-    @UnstableApi
-    private fun getVideoColorSpace(trackGroup: TrackGroup): String {
-        return trackGroup?.format?.metadata?.getString(MEDIA_COLOR_SPACE)?.lowercase() ?: ""
-    }
-
-    companion object {
-        private const val MEDIA_CODEC_TYPE = "mime_type"
-        private const val MEDIA_VIDEO_WIDTH = "video_width"
-        private const val MEDIA_VIDEO_HEIGHT = "video_height"
-        private const val MEDIA_COLOR_SPACE = "color_space"
     }
 }

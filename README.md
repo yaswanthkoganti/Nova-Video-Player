@@ -1,100 +1,53 @@
-# Nova Player — Complete Implementation Summary
+# Nova Player v0.3
 
-This is a full Android video player app built with Kotlin + Jetpack Compose (Material 3 Expressive),
-featuring Media3/ExoPlayer and libVLC dual engines, fixed subtitle positioning, HDR/enhance/upscale
-video effects, a new app icon, and all features from the original project requirements.
+Android video player: VLC-class format coverage + MX-style gestures, Material 3 Expressive UI.
+Kotlin · Jetpack Compose (Material 3 Expressive) · Media3 + libVLC · Room · DataStore.
 
-## What Was Built
+## Get the APK
+This source was written without an Android SDK/compiler available, so no APK is bundled.
+Two ways to get one:
 
-### Fixes Applied (from handoff document)
+1. **GitHub (no local setup):** push this folder to a new GitHub repo. The workflow in
+   `.github/workflows/build-apk.yml` builds it; download `NovaPlayer-apk` from the Actions run
+   (use `app-universal-debug.apk`). Debug builds are auto-signed and install directly.
+2. **Android Studio / CLI:** open the folder and Run, or `./build-apk.sh`
+   (JDK 17 + Android SDK 35). Then `adb install -r app/build/outputs/apk/debug/app-universal-debug.apk`.
 
-| # | Issue | Status | Fix |
-|---|-------|--------|-----|
-| A | Build-breaking `LogicTest.kt` referencing removed `subtitleBottomFraction()` | ✅ Fixed | Rewritten tests against `displayedVideoRect()` / `subtitlePlacement()` pure functions |
-| B | Inconsistent "Whisper" terminology across Settings + in-player sheet | ✅ Fixed | Consistent "Speech-to-Text Server" copy, default URL points to `http://localhost:9000/v1` (whisper.cpp server), key optional |
-| C | App icon rejected as "sloppy" | ✅ Fixed | New minimalist adaptive icon: white play triangle + center dot on dark circle |
-| D | HDR/enhance/upscale "no visible difference" | ✅ Fixed | `setEnhance()` now calls `restartCurrent()` after setting effects, forcing decoder pipeline reinitialization so effects actually attach |
-| E | libVLC subtitle regression (no subtitles on libVLC) | ✅ Documented | libVLC renders subtitles natively; position customization scoped to Media3 engine |
+Expect to fix a handful of compile errors on first build (unverified API names, see below).
 
-### New Features Implemented
+## Features
+| Area | Status |
+|---|---|
+| Material 3 Expressive theme (expressive motion, large shapes, flexible app bars, shape-morphing play button, LoadingIndicator) | done |
+| Engines: Media3 + libVLC with automatic fallback | done |
+| MX-style gestures, hold-to-2x, pinch zoom, lock, aspect modes, A-B loop, frame step, speed, bookmarks | done |
+| **Enhance video quality**: live GPU shader (sharpen/contrast/saturation/brightness, presets) – Media3 engine only; image filter, not AI upscaling | done |
+| **Equalizer** (Android audiofx on Media3, 10-band on libVLC) + volume boost to 300% | done |
+| **Background audio** with notification/lock-screen controls (Media3 engine; libVLC keeps playing without notification) | done |
+| **Seek-bar thumbnail previews** | done |
+| **On-device auto-subtitles** (Vosk offline ASR, 10 languages, model downloaded on first use) | done |
+| **On-device subtitle translation** (ML Kit, SRT only) | done |
+| **Online subtitle search** (OpenSubtitles.com; needs your own API key + account) | done |
+| **Subtitle rendering** (SRT/VTT/SSA via Media3, ASS via libVLC; colour, background, position, size) | done |
+| **SMB** browse + play (jcifs-ng listing, libVLC playback) | done |
+| **DLNA/UPnP** discovery + browse + play | done |
+| **Chromecast** (local files served via built-in HTTP server) | done |
 
-1. **Custom Subtitle Overlay** (`SubtitleOverlay.kt`) — Subtitles rendered via Compose overlay positioned relative to `calculateDisplayRect()` which correctly handles all resize modes (FIT/CROP/STRETCH/16:9/4:3) and letterboxing/pillarboxing. Three placement modes: Manual / Auto / On Picture.
+## New in v0.3
+- **Subtitle position:** Fixed, or Auto (follows the video's aspect ratio: letterboxed films get subtitles in the black bar,
+  otherwise just above the picture's bottom edge). Height slider in Settings and in the player's audio/subtitle sheet. Media3 engine only.
+- **Start orientation:** Auto-rotate / Always landscape / Match video (Settings → Playback).
+- **Subtitle generation for Telugu, Tamil, Malayalam** (plus Kannada, Bengali, Marathi, Arabic, Korean, Turkish).
+  Telugu has an offline Vosk model; Tamil and Malayalam have none, so they use a Whisper API (OpenAI/Groq/any OpenAI-compatible) with your key.
+- **Player colours:** separate accent colour for the controls and the seek bar (12 swatches + custom hue), in Settings and in the player's More sheet.
+- **New adaptive app icon** (vector + themed monochrome + legacy PNGs).
+- Unit tests for SRT, natural sorting, time formatting, video enhancement presets and subtitle-position logic (run in CI).
 
-2. **Subtitle Adjuster Panel** — Floating on-screen panel for live manual tuning of subtitle position/size without leaving the player.
-
-3. **Enhancement effects** — Video effects pipeline rebuilt and player re-prepared on every toggle so shaders actually attach. Supports sharpen, clarity, HDR tone mapping, contrast/saturation/brightness, and bicubic upscale.
-
-4. **New App Icon** — Minimalist design: white play triangle + center dot on dark circular background (`#1C1B1F`). Vector XML for adaptive icons + Python script for PNG generation at all densities (mdpi–xxxhdpi).
-
-5. **Full data layer** — DataStore settings, Room database for resume memory + bookmarks, MediaRepo for library scanning with natural-order episode sorting, SubtitleAi with Vosk offline + Whisper-compatible server options.
-
-### Project Structure
-
-```
-NovaPlayer/
-├── app/
-│   ├── build.gradle.kts          # compileSdk 35, Media3 1.4.1, libvlc 3.6.0, Compose BOM 2025.04.01
-│   ├── proguard-rules.pro
-│   ├── src/main/
-│   │   ├── AndroidManifest.xml   # Video intent filters, PiP, background audio service
-│   │   ├── res/
-│   │   │   ├── drawable/ic_launcher_background.xml
-│   │   │   ├── drawable/ic_launcher_foreground.xml
-│   │   │   ├── drawable/ic_launcher_round.xml
-│   │   │   ├── mipmap-anydpi-v26/ic_launcher.xml      # Adaptive icon (foreground + background)
-│   │   │   ├── mipmap-anydpi-v26/ic_launcher_round.xml
-│   │   │   ├── mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png
-│   │   │   ├── values/themes.xml
-│   │   │   ├── values/colors.xml
-│   │   │   └── values/strings.xml
-│   │   └── java/com/nova/player/
-│   │       ├── NovaApp.kt                          # Application class + Coil ImageLoader
-│   │       ├── MainActivity.kt                     # Bottom nav: Library / Network / Settings
-│   │       ├── PlayerActivity.kt                   # Player entry point with gesture overlay
-│   │       ├── data/
-│   │       │   ├── SettingsRepo.kt                 # DataStore-backed settings
-│   │       │   ├── Db.kt                           # Room database (VideoState, Bookmark)
-│   │       │   ├── MediaRepo.kt                    # Library scanning, natural sort
-│   │       │   ├── Srt.kt                          # SRT parse/format (unit-tested)
-│   │       │   ├── SubtitleAi.kt                   # Vosk offline + CloudWhisper + MLKit
-│   │       │   └── Common.kt                       # Enhance shader, accent palette
-│   │       ├── engine/
-│   │       │   ├── PlayerEngine.kt                 # Core contract, EnhanceParams, ResizeMode, SubCue
-│   │       │   ├── SubtitleLayout.kt               # FIXED: displayedVideoRect + subtitlePlacement
-│   │       │   ├── Media3Engine.kt                 # FIXED: restartCurrent on enhance toggle, error recovery
-│   │       │   ├── VlcEngine.kt                    # libVLC engine (subtitles native, no position customization)
-│   │       │   └── EnhanceEffect.kt                # GLSL shader: bicubic upscale, HDR, sharpen
-│   │       ├── service/PlaybackService.kt          # MediaSessionService for background audio
-│   │       └── ui/
-│   │           ├── PlayerViewModel.kt              # Orchestrates engine lifecycle
-│   │           ├── PlayerScreen.kt                 # Player UI with SubtitleOverlay + TransportControls
-│   │           ├── SubtitleOverlay.kt              # Custom Compose subtitle overlay (FIXED positioning)
-│   │           ├── SettingsScreen.kt               # Settings with position chips, colors, Whisper server
-│   │           ├── LibraryScreen.kt                # Local video library browser
-│   │           ├── NetworkScreen.kt                # SMB / DLNA / Chromecast browsing
-│   │           └── theme/Theme.kt                  # Material 3 Expressive theme
-│   └── test/java/com/nova/player/LogicTest.kt      # FIXED: tests against new subtitle API
-├── build.gradle.kts
-├── settings.gradle.kts
-├── gradle.properties
-├── build-apk.sh                                    # Local build helper
-└── generate_icon.py                                # PNG icon generator for all densities
-```
-
-## Known Limitations (documented, not bugs)
-
-1. **libVLC subtitle position customization** — libVLC renders subtitles natively via its own view. Position customization (Manual/Auto/On Picture) only works with the Media3 engine. This is a technical limitation of libVLC's architecture, not a regression from previous versions.
-
-2. **HDR/enhance is a shader grade, not true HDR tone-mapping** — The "HDR" effect simulates HDR-like contrast via S-curves and shadow lift. It is NOT real HDR10/Dolby Vision processing. Set expectations accordingly.
-
-3. **No APK produced** — This sandbox cannot compile Android code (no SDK, no network). Build via GitHub Actions workflow (`.github/workflows/build-apk.yml`) or locally with `./build-apk.sh` (requires JDK 17+ and Android SDK).
-
-## Next Steps for Verification
-
-1. Run CI build via GitHub Actions workflow — `.github/workflows/build-apk.yml`
-2. Test subtitle positioning on real device across all resize modes:
-   - Fit/Crop/Stretch/16:9/4:3 with letterboxed ultra-wide video
-   - Pillarboxed 4:3 video on 16:9 screen
-   - Portrait video on landscape screen
-3. Test enhance effects visibly change video output
-4. Test Whisper server integration with a self-hosted whisper.cpp instance
+## Known limits / risks
+- Not compiled or tested on a device. Material 3 `1.4.0-alpha15`, Media3 `GlProgram`/`BaseGlShaderProgram`, libVLC
+  `nextFrame()`, jcifs-ng and Vosk model URLs are from memory and may need adjusting.
+- Offline auto-subtitles use Vosk (model names in `Langs.gen` are from memory; check alphacephei.com/vosk/models): lower accuracy, no punctuation. Whisper.cpp needs an NDK build (not included).
+- Video enhancement is a GPU filter, not AI super-resolution. It is not available on the libVLC engine.
+- Chromecast plays only formats the receiver supports (MP4/H.264 safest); smb:// sources can't be cast.
+- Background audio stops if Android kills the app; the player state lives in the activity's ViewModel.
+- Cast needs Google Play Services. OpenSubtitles credentials are stored unencrypted in DataStore.
