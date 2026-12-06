@@ -11,8 +11,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // libVLC Android SDK is published here
-        maven { url = uri("https://download.videolan.org/pub/maven/") }
         maven { url = uri("https://jitpack.io") }
     }
 }
