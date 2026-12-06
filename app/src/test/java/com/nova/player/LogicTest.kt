@@ -35,23 +35,27 @@ class LogicTest {
     }
 
     @Test fun subtitlePositionFixedIgnoresVideo() {
-        assertEquals(0.08f, subtitleBottomFraction(false, 0.08f, true, 2390, 1000, 1920, 1080), 1e-6f)
+        assertEquals(
+            0.08f,
+            subtitleBottomFraction(false, 0.08f, true, 2390, 1000, 1920, 1080),
+            1e-6f,
+        )
     }
 
     @Test fun subtitlePositionMovesIntoLetterboxBar() {
-        val v = subtitleBottomFraction(true, 0.08f, true, 2390, 1000, 1920, 1080)   // 2.39:1 film on 16:9 screen
-        assertTrue("was $v", v in 0.02f..0.04f)
+        val value = subtitleBottomFraction(true, 0.08f, true, 2390, 1000, 1920, 1080)
+        assertTrue("was $value", value in 0.02f..0.04f)
     }
 
     @Test fun subtitlePositionRelativeToVideoEdgeWhenBarIsThin() {
-        val v = subtitleBottomFraction(true, 0.08f, true, 2000, 1000, 1920, 1080)   // 2:1 -> thin bar
-        assertEquals(0.1356f, v, 0.001f)
+        val value = subtitleBottomFraction(true, 0.08f, true, 2000, 1000, 1920, 1080)
+        assertEquals(0.1356f, value, 0.001f)
     }
 
     @Test fun subtitlePositionNoBarCases() {
-        assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, true, 1920, 1080, 1920, 1080), 1e-6f) // exact fit
-        assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, true, 1440, 1080, 1920, 1080), 1e-6f) // 4:3 pillarbox
-        assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, false, 2390, 1000, 1920, 1080), 1e-6f) // crop/stretch
-        assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, true, 0, 0, 1920, 1080), 1e-6f)        // unknown size
-    }
-}
+        assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, true, 1920, 1080, 1920, 1080), 1e-6f)
+        assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, true, 1440, 1080, 1920, 1080), 1e-6f)
+        assertEquals(0.08f, subtitleBottomFraction(true, 0.08f, false, 2390, 1000, 1920, 1080), 1e-6f)
+        assertEquals(0f, subtitleBottomFraction(true, -1f, true, 0, 0, 1920, 1080), 1e-6f)
+        assertEquals(0.45f, subtitleBottom
+
