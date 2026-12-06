@@ -108,8 +108,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-rtsp:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
 
-    // libVLC (from VideoLAN maven)
-    implementation("org.videolan.android:vlc-android:3.6.0")
+    // libVLC (from VideoLAN Maven; keep the artifact coordinate used by the last successful build)
+    implementation("org.videolan.android:libvlc-all:3.6.0")
 
     // Room Database
     val roomVersion = project.ext.get("roomVersion")
