@@ -14,11 +14,9 @@
             <path
                 android:fillColor="#FFFFFFFF"
                 android:pathData="M64,16 L64,112 L80,64 Z"/>
-            <circle
-                android:cx="64"
-                android:cy="64"
-                android:r="4"
-                android:fillColor="#FFFFFFFF"/>
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:pathData="M64,60 a4,4 0 1,1 0,8 a4,4 0 1,1 0,-8 Z"/>
         </vector>
     </item>
 </layer-list>
