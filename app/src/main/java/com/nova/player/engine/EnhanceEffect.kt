@@ -2,15 +2,16 @@ package com.nova.player.engine
 
 import android.content.Context
 import android.opengl.GLES20
-import android.util.Size
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 import kotlin.math.min
+
 
 class EnhanceParams {
     @Volatile var sharpen = 0f
