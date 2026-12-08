@@ -10,6 +10,16 @@ val Context.settingsStore by preferencesDataStore("nova_settings")
 
 enum class EnginePref { AUTO, MEDIA3, VLC }
 
+data class CustomEnhancePreset(
+    val sharpen: Float = 0f,
+    val clarity: Float = 0f,
+    val hdrLook: Float = 0f,
+    val contrast: Float = 1f,
+    val saturation: Float = 1f,
+    val brightness: Float = 0f,
+    val upscale: Boolean = false,
+)
+
 data class Settings(
     val engine: EnginePref = EnginePref.AUTO,
     val theme: Int = 0,
@@ -39,6 +49,8 @@ data class Settings(
     val osApiKey: String = "",
     val osUser: String = "",
     val osPass: String = "",
+    val customEnhance: CustomEnhancePreset = CustomEnhancePreset(),
+    val customEnhanceSaved: Boolean = false,
 )
 
 fun subColorInt(i: Int) = intArrayOf(0xFFFFFFFF.toInt(), 0xFFFFEB3B.toInt(), 0xFF80DEEA.toInt(), 0xFFA5D6A7.toInt())
@@ -74,6 +86,14 @@ object K {
     val osKey = stringPreferencesKey("os_key")
     val osUser = stringPreferencesKey("os_user")
     val osPass = stringPreferencesKey("os_pass")
+    val customEnhanceSaved = booleanPreferencesKey("custom_enhance_saved")
+    val customEnhanceSharpen = floatPreferencesKey("custom_enhance_sharpen")
+    val customEnhanceClarity = floatPreferencesKey("custom_enhance_clarity")
+    val customEnhanceHdrLook = floatPreferencesKey("custom_enhance_hdr_look")
+    val customEnhanceContrast = floatPreferencesKey("custom_enhance_contrast")
+    val customEnhanceSaturation = floatPreferencesKey("custom_enhance_saturation")
+    val customEnhanceBrightness = floatPreferencesKey("custom_enhance_brightness")
+    val customEnhanceUpscale = booleanPreferencesKey("custom_enhance_upscale")
 }
 
 class SettingsRepo(private val ctx: Context) {
@@ -108,10 +128,33 @@ class SettingsRepo(private val ctx: Context) {
             osApiKey = p[K.osKey] ?: d.osApiKey,
             osUser = p[K.osUser] ?: d.osUser,
             osPass = p[K.osPass] ?: d.osPass,
+            customEnhance = CustomEnhancePreset(
+                sharpen = p[K.customEnhanceSharpen] ?: d.customEnhance.sharpen,
+                clarity = p[K.customEnhanceClarity] ?: d.customEnhance.clarity,
+                hdrLook = p[K.customEnhanceHdrLook] ?: d.customEnhance.hdrLook,
+                contrast = p[K.customEnhanceContrast] ?: d.customEnhance.contrast,
+                saturation = p[K.customEnhanceSaturation] ?: d.customEnhance.saturation,
+                brightness = p[K.customEnhanceBrightness] ?: d.customEnhance.brightness,
+                upscale = p[K.customEnhanceUpscale] ?: d.customEnhance.upscale,
+            ),
+            customEnhanceSaved = p[K.customEnhanceSaved] ?: d.customEnhanceSaved,
         )
     }
 
     suspend fun <T> set(key: Preferences.Key<T>, value: T) {
         ctx.settingsStore.edit { it[key] = value }
+    }
+
+    suspend fun saveCustomEnhance(preset: CustomEnhancePreset) {
+        ctx.settingsStore.edit {
+            it[K.customEnhanceSharpen] = preset.sharpen
+            it[K.customEnhanceClarity] = preset.clarity
+            it[K.customEnhanceHdrLook] = preset.hdrLook
+            it[K.customEnhanceContrast] = preset.contrast
+            it[K.customEnhanceSaturation] = preset.saturation
+            it[K.customEnhanceBrightness] = preset.brightness
+            it[K.customEnhanceUpscale] = preset.upscale
+            it[K.customEnhanceSaved] = true
+        }
     }
 }

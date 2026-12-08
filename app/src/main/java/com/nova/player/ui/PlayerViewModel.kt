@@ -37,6 +37,7 @@ data class UiState(
     val hasNext: Boolean = false,
     val hasPrev: Boolean = false,
     val enhance: Enhance = Enhance(),
+    val enhancePreset: String = "Off",
     val busy: String? = null,
     val subResults: List<OpenSubtitles.Result> = emptyList(),
     val hasSub: Boolean = false,
@@ -322,9 +323,36 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- video enhancement ----------
 
-    fun setEnhance(e: Enhance, animate: Boolean = false) {
+    fun setEnhance(e: Enhance, animate: Boolean = false, presetName: String? = null) {
         engine?.setEnhance(e, animate)
-        _ui.update { it.copy(enhance = e) }
+        _ui.update { it.copy(enhance = e, enhancePreset = presetName ?: "Custom") }
+    }
+
+    fun applyCustomEnhance() {
+        val s = settings.value
+        if (!s.customEnhanceSaved) {
+            hud("Save a Custom preset first")
+            return
+        }
+        setEnhance(s.customEnhance.toEnhance(), animate = true, presetName = "Custom")
+    }
+
+    fun saveCustomEnhance() {
+        val e = _ui.value.enhance
+        val preset = CustomEnhancePreset(
+            sharpen = e.sharpen,
+            clarity = e.clarity,
+            hdrLook = e.hdrLook,
+            contrast = e.contrast,
+            saturation = e.saturation,
+            brightness = e.brightness,
+            upscale = e.upscale,
+        )
+        viewModelScope.launch {
+            repo.saveCustomEnhance(preset)
+            _ui.update { it.copy(enhancePreset = "Custom") }
+            hud("Custom preset saved")
+        }
     }
 
     // ---------- background audio ----------
@@ -342,6 +370,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         engine?.addSubtitle(Uri.fromFile(f))
         _ui.update { it.copy(hasSub = true) }
     }
+
+    private fun CustomEnhancePreset.toEnhance() = Enhance(
+        sharpen = sharpen,
+        clarity = clarity,
+        hdrLook = hdrLook,
+        contrast = contrast,
+        saturation = saturation,
+        brightness = brightness,
+        upscale = upscale,
+    )
 
     fun loadSubtitle(uri: Uri) {
         viewModelScope.launch {
