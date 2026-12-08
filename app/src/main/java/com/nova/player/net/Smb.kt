@@ -15,13 +15,13 @@ data class SmbEntry(val name: String, val url: String, val isDir: Boolean)
 object Smb {
     private val videoExt = setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "mpg", "mpeg", "3gp", "iso")
 
-    private fun ctx(user: String, pass: String): CIFSContext {
+        private fun ctx(user: String, pass: String): CIFSContext {
         val props = Properties().apply {
             setProperty("jcifs.smb.client.minVersion", "SMB202")
             setProperty("jcifs.smb.client.maxVersion", "SMB311")
         }
         val base = BaseContext(PropertyConfiguration(props))
-        return if (user.isBlank()) base.withGuestCredentials()
+        return if (user.isBlank()) base.withCredentials(NtlmPasswordAuthenticator(null, "GUEST", ""))
         else base.withCredentials(NtlmPasswordAuthenticator(null, user, pass))
     }
 
