@@ -5,6 +5,32 @@ data class FRect(val left: Float, val top: Float, val right: Float, val bottom: 
     fun height() = bottom - top
 }
 
+fun subtitleBottomFraction(
+    auto: Boolean,
+    base: Float,
+    fit: Boolean,
+    videoW: Int,
+    videoH: Int,
+    viewW: Int,
+    viewH: Int,
+): Float {
+    val safeBase = base.coerceIn(0f, 0.45f)
+    if (!auto || !fit || videoW <= 0 || videoH <= 0 || viewW <= 0 || viewH <= 0) {
+        return safeBase
+    }
+
+    val rect = displayedVideoRect(ResizeMode.FIT, videoW, videoH, viewW, viewH)
+    val offset = subtitleBottomOffsetPx(
+        mode = 1,
+        manualFraction = safeBase,
+        rect = rect,
+        viewW = viewW,
+        viewH = viewH,
+        subtitleHeightPx = viewH * 0.07f,
+    )
+    return (offset / viewH).coerceIn(0f, 0.5f)
+}
+
 fun displayedVideoRect(mode: ResizeMode, videoW: Int, videoH: Int, viewW: Int, viewH: Int): FRect {
     if (videoW <= 0 || videoH <= 0 || viewW <= 0 || viewH <= 0) {
         return FRect(0f, 0f, viewW.toFloat(), viewH.toFloat())

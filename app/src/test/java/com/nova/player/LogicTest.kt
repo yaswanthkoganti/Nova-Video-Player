@@ -56,7 +56,7 @@ class LogicTest {
 
     @Test fun videoRectCropCanOverflowView() {
         val r = displayedVideoRect(ResizeMode.CROP, 2390, 1000, 1920, 1080)
-        assertTrue("CROP should overflow vertically for an ultra-wide source", r.top < 0f && r.bottom > 1080f)
+        assertTrue("CROP should overflow horizontally for an ultra-wide source", r.left < 0f && r.right > 1920f)
     }
 
     @Test fun videoRectStretchFillsViewExactly() {
