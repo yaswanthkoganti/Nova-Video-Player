@@ -439,8 +439,25 @@ private fun SheetContent(
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Chips(EnhancePresets.map { it.first }, EnhancePresets.indexOfFirst { it.second == ui.enhance }) {
-                            vm.setEnhance(EnhancePresets[it].second, animate = true)
+                        val presetNames = EnhancePresets.map { it.first } + "Custom"
+                        Chips(presetNames, presetNames.indexOf(ui.enhancePreset)) {
+                            if (it == EnhancePresets.size) {
+                                vm.applyCustomEnhance()
+                            } else {
+                                vm.setEnhance(
+                                    EnhancePresets[it].second,
+                                    animate = true,
+                                    presetName = EnhancePresets[it].first,
+                                )
+                            }
+                        }
+                        Text(
+                            if (cfg.customEnhanceSaved) "Custom is saved on this device. Select it to restore these values."
+                            else "Adjust the controls, then save them as a Custom preset.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(onClick = vm::saveCustomEnhance) {
+                            Text(if (cfg.customEnhanceSaved) "Update Custom preset" else "Save as Custom")
                         }
                         LabeledSlider("Sharpness", ui.enhance.sharpen, 0f..1.5f) { vm.setEnhance(ui.enhance.copy(sharpen = it)) }
                         LabeledSlider("Clarity", ui.enhance.clarity, 0f..1f) { vm.setEnhance(ui.enhance.copy(clarity = it)) }

@@ -191,8 +191,10 @@ vec3 sampleBicubic(vec2 uv) {
 
 vec3 filmicCurve(vec3 x) {
   x = max(x, vec3(0.0));
-  vec3 mapped = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-  return mapped / 0.803797;
+  float luma = dot(x, vec3(0.2126, 0.7152, 0.0722));
+  float mapped = (luma * (2.51 * luma + 0.03)) / (luma * (2.43 * luma + 0.59) + 0.14);
+  mapped /= 0.803797;
+  return x * (mapped / max(luma, 0.0001));
 }
 
 void main() {
@@ -232,7 +234,7 @@ void main() {
     float luma = dot(curved, vec3(0.2126, 0.7152, 0.0722));
     curved += vec3(0.07 * (1.0 - luma) * (1.0 - luma));
     float liftedLuma = dot(curved, vec3(0.2126, 0.7152, 0.0722));
-    vec3 vibrant = mix(vec3(liftedLuma), curved, 1.0 + 0.18 * uHdr);
+    vec3 vibrant = mix(vec3(liftedLuma), curved, 1.0 + 0.05 * uHdr);
     c = mix(c, min(vibrant, vec3(1.0)), uHdr);
   }
 
