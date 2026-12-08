@@ -40,8 +40,8 @@ val EnhancePresets = listOf(
     "Vivid" to Enhance(sharpen = 0.55f, clarity = 0.45f, contrast = 1.16f, saturation = 1.35f, brightness = 0.02f),
     "Cinema" to Enhance(sharpen = 0.3f, clarity = 0.2f, contrast = 1.12f, saturation = 0.95f, brightness = -0.02f),
     "Sharp" to Enhance(sharpen = 1.2f, contrast = 1.08f, saturation = 1.08f),
-    "Auto HDR-look" to Enhance(sharpen = 0.4f, clarity = 0.5f, hdrLook = 0.9f, contrast = 1.12f, saturation = 1.24f),
-    "Upscale" to Enhance(sharpen = 0.75f, clarity = 0.35f, upscale = true),
+    "Auto HDR-look" to Enhance(sharpen = 0.4f, clarity = 0.45f, hdrLook = 0.85f, contrast = 1.08f, saturation = 1.10f),
+    "Upscale" to Enhance(sharpen = 1.1f, clarity = 0.2f, upscale = true),
 )
 
 data class SubCue(val text: CharSequence? = null, val bitmap: Bitmap? = null, val topOfScreen: Boolean = false)

@@ -83,6 +83,9 @@ private class EnhanceShader(
     private val program: GlProgram
     private var srcW = 1
     private var srcH = 1
+    private var outW = 1
+    private var outH = 1
+    private var isUpscaling = false
 
     init {
         try {
@@ -100,6 +103,8 @@ private class EnhanceShader(
         srcW = inputWidth; srcH = inputHeight
         val (outputWidth, outputHeight) =
             upscaleOutputDimensions(inputWidth, inputHeight, targetW, targetH, p.upscale)
+        outW = outputWidth; outH = outputHeight
+        isUpscaling = outputWidth > inputWidth || outputHeight > inputHeight
         return Size(outputWidth, outputHeight)
     }
 
@@ -108,13 +113,14 @@ private class EnhanceShader(
             program.use()
             program.setSamplerTexIdUniform("uTex", inputTexId, 0)
             program.setFloatsUniform("uTexel", floatArrayOf(1f / srcW, 1f / srcH))
+            program.setFloatsUniform("uOutputTexel", floatArrayOf(1f / outW, 1f / outH))
             program.setFloatUniform("uSharpen", p.sharpen)
             program.setFloatUniform("uClarity", p.clarity)
             program.setFloatUniform("uHdr", p.hdrLook)
             program.setFloatUniform("uContrast", p.contrast)
             program.setFloatUniform("uSaturation", p.saturation)
             program.setFloatUniform("uBrightness", p.brightness)
-            program.setFloatUniform("uBicubic", if (p.upscale) 1f else 0f)
+            program.setFloatUniform("uBicubic", if (isUpscaling) 1f else 0f)
             program.setFloatUniform("uTransition", p.transitionProgress())
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -142,6 +148,7 @@ void main() {
 precision mediump float;
 uniform sampler2D uTex;
 uniform vec2 uTexel;
+uniform vec2 uOutputTexel;
 uniform float uSharpen;
 uniform float uClarity;
 uniform float uHdr;
@@ -196,26 +203,26 @@ void main() {
 
   if (uSharpen > 0.0) {
     vec3 blur = sampleAt(vTexCoord) * 4.0;
-    blur += (sampleAt(vTexCoord + uTexel * vec2( 1.0, 0.0))
-      + sampleAt(vTexCoord + uTexel * vec2(-1.0, 0.0))
-      + sampleAt(vTexCoord + uTexel * vec2( 0.0, 1.0))
-      + sampleAt(vTexCoord + uTexel * vec2( 0.0,-1.0))) * 2.0;
-    blur += sampleAt(vTexCoord + uTexel * vec2( 1.0, 1.0))
-      + sampleAt(vTexCoord + uTexel * vec2(-1.0, 1.0))
-      + sampleAt(vTexCoord + uTexel * vec2( 1.0,-1.0))
-      + sampleAt(vTexCoord + uTexel * vec2(-1.0,-1.0));
+    blur += (sampleAt(vTexCoord + uOutputTexel * vec2( 1.0, 0.0))
+      + sampleAt(vTexCoord + uOutputTexel * vec2(-1.0, 0.0))
+      + sampleAt(vTexCoord + uOutputTexel * vec2( 0.0, 1.0))
+      + sampleAt(vTexCoord + uOutputTexel * vec2( 0.0,-1.0))) * 2.0;
+    blur += sampleAt(vTexCoord + uOutputTexel * vec2( 1.0, 1.0))
+      + sampleAt(vTexCoord + uOutputTexel * vec2(-1.0, 1.0))
+      + sampleAt(vTexCoord + uOutputTexel * vec2( 1.0,-1.0))
+      + sampleAt(vTexCoord + uOutputTexel * vec2(-1.0,-1.0));
     blur *= 0.0625;
     vec3 detail = c - blur;
     float detailLuma = abs(dot(detail, vec3(0.2126, 0.7152, 0.0722)));
-    c += detail * uSharpen * 1.8 * smoothstep(0.002, 0.025, detailLuma);
+    c += detail * uSharpen * 2.2 * smoothstep(0.001, 0.018, detailLuma);
   }
 
   if (uClarity > 0.0) {
     vec3 wide = vec3(0.0);
-    wide += sampleAt(vTexCoord + uTexel * vec2( 3.0,  0.0));
-    wide += sampleAt(vTexCoord + uTexel * vec2(-3.0,  0.0));
-    wide += sampleAt(vTexCoord + uTexel * vec2( 0.0,  3.0));
-    wide += sampleAt(vTexCoord + uTexel * vec2( 0.0, -3.0));
+    wide += sampleAt(vTexCoord + uOutputTexel * vec2( 2.0,  0.0));
+    wide += sampleAt(vTexCoord + uOutputTexel * vec2(-2.0,  0.0));
+    wide += sampleAt(vTexCoord + uOutputTexel * vec2( 0.0,  2.0));
+    wide += sampleAt(vTexCoord + uOutputTexel * vec2( 0.0, -2.0));
     wide *= 0.25;
     c += (c - wide) * uClarity * 1.2;
   }
@@ -225,7 +232,7 @@ void main() {
     float luma = dot(curved, vec3(0.2126, 0.7152, 0.0722));
     curved += vec3(0.07 * (1.0 - luma) * (1.0 - luma));
     float liftedLuma = dot(curved, vec3(0.2126, 0.7152, 0.0722));
-    vec3 vibrant = mix(vec3(liftedLuma), curved, 1.0 + 0.5 * uHdr);
+    vec3 vibrant = mix(vec3(liftedLuma), curved, 1.0 + 0.18 * uHdr);
     c = mix(c, min(vibrant, vec3(1.0)), uHdr);
   }
 
