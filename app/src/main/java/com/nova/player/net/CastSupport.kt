@@ -19,7 +19,6 @@ class CastOptionsProvider : OptionsProvider {
     override fun getAdditionalSessionProviders(context: Context): List<SessionProvider>? = null
 }
 
-/** Serves a content:// video over HTTP (with Range support) so a Chromecast can pull it. */
 class LocalHttpServer(private val ctx: Context, private val uri: Uri) : NanoHTTPD(0) {
     override fun serve(session: IHTTPSession): Response {
         val pfd = ctx.contentResolver.openFileDescriptor(uri, "r")
@@ -39,7 +38,7 @@ class LocalHttpServer(private val ctx: Context, private val uri: Uri) : NanoHTTP
         }
         fis.channel.position(start)
         val res = newFixedLengthResponse(
-            if (range != null) Response.Status.PARTIAL_CONTENT else Response.Status.OK, mime, fis, end - start + 1
+            if (range != null) Response.Status.PARTIAL_CONTENT else Response.Status.OK, mime, fis, end - start + 1,
         )
         res.addHeader("Accept-Ranges", "bytes")
         res.addHeader("Access-Control-Allow-Origin", "*")
@@ -48,7 +47,6 @@ class LocalHttpServer(private val ctx: Context, private val uri: Uri) : NanoHTTP
     }
 }
 
-/** Sends the current video to a Cast device and mirrors transport controls. */
 class CastController(
     private val ctx: Context,
     private val onStarted: (String) -> Unit,
@@ -83,7 +81,6 @@ class CastController(
         return Formatter.formatIpAddress(wm.connectionInfo.ipAddress)
     }
 
-    /** Returns false if the source can't be cast (e.g. smb://). */
     fun load(uri: Uri, title: String, positionMs: Long): Boolean {
         val rc = client ?: return false
         val url: String
@@ -106,7 +103,7 @@ class CastController(
         return true
     }
 
-    fun toggle() { client?.togglePlayback() }
+    fun toggle() { client?.togglePlayPause() }
     fun stop() { cc?.sessionManager?.endCurrentSession(true) }
     fun release() { cc?.sessionManager?.removeSessionManagerListener(listener, CastSession::class.java); stopServer() }
 }

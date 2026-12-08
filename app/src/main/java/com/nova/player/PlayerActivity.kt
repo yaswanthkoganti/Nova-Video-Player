@@ -21,14 +21,14 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.nova.player.data.SettingsRepo
+import com.nova.player.ui.NovaTheme
+import com.nova.player.ui.PlayerScreen
+import com.nova.player.ui.PlayerViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import com.nova.player.ui.NovaTheme
-import com.nova.player.ui.PlayerScreen
-import com.nova.player.ui.PlayerViewModel
 
 // FragmentActivity: required by the Cast MediaRouteButton dialogs.
 class PlayerActivity : FragmentActivity() {
@@ -44,7 +44,7 @@ class PlayerActivity : FragmentActivity() {
         }
         val uri = intent?.data ?: run { finish(); return }
 
-        // Start orientation. Read synchronously (tiny DataStore read) so there is no portrait flash.
+        // Start orientation. Read synchronously (tiny DataStore read) so there's no portrait flash.
         val orientation = runBlocking { SettingsRepo(applicationContext).flow.first().orientation }
         when (orientation) {
             1 -> requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -56,6 +56,7 @@ class PlayerActivity : FragmentActivity() {
             }
         }
         vm.open(uri)
+
         setContent {
             val st by vm.settings.collectAsState()
             NovaTheme(st.theme) { PlayerScreen(vm, this) }

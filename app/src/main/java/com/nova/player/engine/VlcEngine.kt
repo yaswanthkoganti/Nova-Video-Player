@@ -17,17 +17,27 @@ import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 
-/** Format-coverage engine (exotic codecs, DTS/TrueHD, ISO/DVD, odd containers, delays). */
+/**
+ * Format-coverage engine. Subtitles are rendered natively by libVLC inside its own surface —
+ * caps.customSubtitlePosition is false and [cues] stays permanently empty: libvlc-android has no
+ * public per-cue text/timing callback, so feeding its subtitles into the Compose overlay used
+ * for Media3 isn't reliable. The UI makes this scope limit explicit instead of silently dropping
+ * subtitles (a regression an earlier draft of this feature had).
+ */
 class VlcEngine(private val ctx: Context) : PlayerEngine {
     override val name = "libVLC"
-    override val caps = Caps(subtitleDelay = true, audioDelay = true, maxBoost = 200, skipSilence = false, enhance = false)
+    override val caps = Caps(
+        subtitleDelay = true, audioDelay = true, maxBoost = 200, skipSilence = false,
+        enhance = false, customSubtitlePosition = false,
+    )
 
     private val _state = MutableStateFlow(EngineState())
     override val state = _state.asStateFlow()
+    override val cues = MutableStateFlow<List<SubCue>>(emptyList()).asStateFlow()
 
     private val lib = LibVLC(
         ctx,
-        arrayListOf("--network-caching=2000", "--file-caching=1000", "--audio-time-stretch", "--avcodec-hw=any")
+        arrayListOf("--network-caching=2000", "--file-caching=1000", "--audio-time-stretch", "--avcodec-hw=any"),
     )
     private val mp = MediaPlayer(lib)
     override val eq: EqController = VlcEq(mp)
@@ -43,18 +53,18 @@ class VlcEngine(private val ctx: Context) : PlayerEngine {
                 MediaPlayer.Event.TimeChanged -> _state.update { it.copy(positionMs = e.timeChanged) }
                 MediaPlayer.Event.LengthChanged -> _state.update { it.copy(durationMs = e.lengthChanged) }
                 MediaPlayer.Event.Playing, MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped,
-                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> publish()
+                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected,
+                MediaPlayer.Event.Vout -> publish()
             }
         }
     }
 
-    /** Reflection keeps this compiling even if libVLC changes the track class. */
     private fun videoDims(): Pair<Int, Int> = runCatching {
         val t = mp.javaClass.getMethod("getCurrentVideoTrack").invoke(mp) ?: return@runCatching 0 to 0
         val w = t.javaClass.getField("width").getInt(t)
         val h = t.javaClass.getField("height").getInt(t)
-        val num = t.javaClass.getField("sarNum").getInt(t)
-        val den = t.javaClass.getField("sarDen").getInt(t)
+        val num = runCatching { t.javaClass.getField("sarNum").getInt(t) }.getOrDefault(0)
+        val den = runCatching { t.javaClass.getField("sarDen").getInt(t) }.getOrDefault(0)
         (if (num > 0 && den > 0) w * num / den else w) to h
     }.getOrDefault(0 to 0)
 
@@ -62,12 +72,12 @@ class VlcEngine(private val ctx: Context) : PlayerEngine {
         val (vw, vh) = videoDims()
         _state.update {
             it.copy(
-                videoWidth = vw,
-                videoHeight = vh,
                 playing = mp.isPlaying,
                 speed = mp.rate,
                 audio = tracks(mp.audioTracks, mp.audioTrack),
                 subs = tracks(mp.spuTracks, mp.spuTrack),
+                videoWidth = vw,
+                videoHeight = vh,
             )
         }
     }
@@ -97,7 +107,6 @@ class VlcEngine(private val ctx: Context) : PlayerEngine {
     override fun selectSubtitle(id: String?) { mp.spuTrack = id?.toIntOrNull() ?: -1 }
 
     override fun addSubtitle(uri: Uri) {
-        // libVLC can't read content:// subtitle slaves reliably, so copy to cache first.
         val ext = uri.lastPathSegment?.substringAfterLast('.', "srt")?.take(5) ?: "srt"
         val f = File(ctx.cacheDir, "sub_${System.nanoTime()}.$ext")
         ctx.contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
@@ -106,9 +115,9 @@ class VlcEngine(private val ctx: Context) : PlayerEngine {
 
     override fun setSubtitleDelay(ms: Long) { mp.setSpuDelay(ms * 1000) }
     override fun setAudioDelay(ms: Long) { mp.setAudioDelay(ms * 1000) }
-    override fun setSubtitleScale(scale: Float) {}
-    override fun setSubtitleStyle(color: Int, bgColor: Int, bottomFraction: Float, autoPosition: Boolean) {} // libVLC positions subtitles itself
-    override fun setEnhance(e: Enhance) {}
+    override fun setSubtitleScale(scale: Float) {
+        runCatching { mp.javaClass.getMethod("setScale", Float::class.java).invoke(mp, scale) }
+    }
 
     override fun setResize(mode: ResizeMode) {
         mp.videoScale = when (mode) {
@@ -122,13 +131,16 @@ class VlcEngine(private val ctx: Context) : PlayerEngine {
 
     override fun setSkipSilence(on: Boolean) {}
     override fun setVolumeBoost(percent: Int) { mp.volume = percent.coerceIn(0, caps.maxBoost) }
+    override fun setEnhance(e: Enhance) {}
 
     override fun stepFrame(forward: Boolean) {
         mp.pause()
         if (forward) {
             runCatching { mp.javaClass.getMethod("nextFrame").invoke(mp) }
                 .onFailure { mp.time = mp.time + 42 }
-        } else mp.time = (mp.time - 42).coerceAtLeast(0)
+        } else {
+            mp.time = (mp.time - 42).coerceAtLeast(0)
+        }
     }
 
     override fun release() {

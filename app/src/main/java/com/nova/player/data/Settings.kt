@@ -12,7 +12,7 @@ enum class EnginePref { AUTO, MEDIA3, VLC }
 
 data class Settings(
     val engine: EnginePref = EnginePref.AUTO,
-    val theme: Int = 0, // 0 system, 1 light, 2 dark, 3 AMOLED
+    val theme: Int = 0,
     val doubleTapSec: Int = 10,
     val longPressSpeed: Float = 2f,
     val gestureBrightness: Boolean = true,
@@ -24,24 +24,25 @@ data class Settings(
     val autoPip: Boolean = true,
     val autoPlayNext: Boolean = true,
     val resumePlayback: Boolean = true,
-    val subScale: Float = 1f,
     val backgroundAudio: Boolean = true,
-    val subColor: Int = 0,        // 0 white, 1 yellow, 2 cyan, 3 green
-    val subBg: Int = 1,           // 0 none, 1 translucent, 2 solid
-    val subBottom: Float = 0.08f,
+    val orientation: Int = 0,
+    val subScale: Float = 1f,
+    val subColor: Int = 0,
+    val subBg: Int = 1,
+    val subPosMode: Int = 1,
+    val subManualFraction: Float = 0.08f,
+    val controlColor: Int = 0,
+    val seekColor: Int = 0,
+    val sttServerUrl: String = "",
+    val sttKey: String = "",
+    val sttModel: String = "whisper-1",
     val osApiKey: String = "",
     val osUser: String = "",
     val osPass: String = "",
-    val orientation: Int = 0,      // 0 auto-rotate, 1 always landscape, 2 match video
-    val subPosMode: Int = 1,       // 0 fixed, 1 auto (follow video aspect ratio)
-    val controlColor: Int = 0,     // 0 = theme colour, else ARGB
-    val seekColor: Int = 0,        // 0 = follow control colour, else ARGB
-    val whisperUrl: String = "https://api.openai.com/v1",
-    val whisperKey: String = "",
-    val whisperModel: String = "whisper-1",
 )
 
-fun subColorInt(i: Int) = intArrayOf(0xFFFFFFFF.toInt(), 0xFFFFEB3B.toInt(), 0xFF80DEEA.toInt(), 0xFFA5D6A7.toInt()).getOrElse(i) { 0xFFFFFFFF.toInt() }
+fun subColorInt(i: Int) = intArrayOf(0xFFFFFFFF.toInt(), 0xFFFFEB3B.toInt(), 0xFF80DEEA.toInt(), 0xFFA5D6A7.toInt())
+    .getOrElse(i) { 0xFFFFFFFF.toInt() }
 fun subBgInt(i: Int) = intArrayOf(0x00000000, 0x99000000.toInt(), 0xFF000000.toInt()).getOrElse(i) { 0 }
 
 object K {
@@ -58,21 +59,21 @@ object K {
     val autoPip = booleanPreferencesKey("auto_pip")
     val autoNext = booleanPreferencesKey("auto_next")
     val resume = booleanPreferencesKey("resume")
-    val subScale = floatPreferencesKey("sub_scale")
     val bgAudio = booleanPreferencesKey("bg_audio")
+    val orientation = intPreferencesKey("orientation")
+    val subScale = floatPreferencesKey("sub_scale")
     val subColor = intPreferencesKey("sub_color")
     val subBg = intPreferencesKey("sub_bg")
-    val subBottom = floatPreferencesKey("sub_bottom")
+    val subPosMode = intPreferencesKey("sub_pos_mode")
+    val subManualFraction = floatPreferencesKey("sub_manual_fraction")
+    val controlColor = intPreferencesKey("control_color")
+    val seekColor = intPreferencesKey("seek_color")
+    val sttServerUrl = stringPreferencesKey("stt_server_url")
+    val sttKey = stringPreferencesKey("stt_key")
+    val sttModel = stringPreferencesKey("stt_model")
     val osKey = stringPreferencesKey("os_key")
     val osUser = stringPreferencesKey("os_user")
     val osPass = stringPreferencesKey("os_pass")
-    val orientation = intPreferencesKey("orientation")
-    val subPosMode = intPreferencesKey("sub_pos_mode")
-    val controlColor = intPreferencesKey("control_color")
-    val seekColor = intPreferencesKey("seek_color")
-    val whisperUrl = stringPreferencesKey("whisper_url")
-    val whisperKey = stringPreferencesKey("whisper_key")
-    val whisperModel = stringPreferencesKey("whisper_model")
 }
 
 class SettingsRepo(private val ctx: Context) {
@@ -92,21 +93,21 @@ class SettingsRepo(private val ctx: Context) {
             autoPip = p[K.autoPip] ?: d.autoPip,
             autoPlayNext = p[K.autoNext] ?: d.autoPlayNext,
             resumePlayback = p[K.resume] ?: d.resumePlayback,
-            subScale = p[K.subScale] ?: d.subScale,
             backgroundAudio = p[K.bgAudio] ?: d.backgroundAudio,
+            orientation = p[K.orientation] ?: d.orientation,
+            subScale = p[K.subScale] ?: d.subScale,
             subColor = p[K.subColor] ?: d.subColor,
             subBg = p[K.subBg] ?: d.subBg,
-            subBottom = p[K.subBottom] ?: d.subBottom,
+            subPosMode = p[K.subPosMode] ?: d.subPosMode,
+            subManualFraction = p[K.subManualFraction] ?: d.subManualFraction,
+            controlColor = p[K.controlColor] ?: d.controlColor,
+            seekColor = p[K.seekColor] ?: d.seekColor,
+            sttServerUrl = p[K.sttServerUrl] ?: d.sttServerUrl,
+            sttKey = p[K.sttKey] ?: d.sttKey,
+            sttModel = p[K.sttModel] ?: d.sttModel,
             osApiKey = p[K.osKey] ?: d.osApiKey,
             osUser = p[K.osUser] ?: d.osUser,
             osPass = p[K.osPass] ?: d.osPass,
-            orientation = p[K.orientation] ?: d.orientation,
-            subPosMode = p[K.subPosMode] ?: d.subPosMode,
-            controlColor = p[K.controlColor] ?: d.controlColor,
-            seekColor = p[K.seekColor] ?: d.seekColor,
-            whisperUrl = p[K.whisperUrl] ?: d.whisperUrl,
-            whisperKey = p[K.whisperKey] ?: d.whisperKey,
-            whisperModel = p[K.whisperModel] ?: d.whisperModel,
         )
     }
 

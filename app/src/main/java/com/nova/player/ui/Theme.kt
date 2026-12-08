@@ -10,16 +10,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-private val ExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(24.dp),
-    large = RoundedCornerShape(32.dp),
-    extraLarge = RoundedCornerShape(44.dp),
+private val SeedLight = lightColorScheme(
+    primary = Color(0xFF7C4DFF), secondary = Color(0xFFFF4081), tertiary = Color(0xFF00BFA5),
+)
+private val SeedDark = darkColorScheme(
+    primary = Color(0xFFB388FF), secondary = Color(0xFFFF80AB), tertiary = Color(0xFF64FFDA),
 )
 
-// Expressive type: heavier, more emphasised headings.
-private val ExpressiveType = Typography().let {
+private val NovaShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(30.dp),
+    extraLarge = RoundedCornerShape(40.dp),
+)
+
+private val NovaType = Typography().let {
     it.copy(
         headlineLarge = it.headlineLarge.copy(fontWeight = FontWeight.Bold),
         headlineMedium = it.headlineMedium.copy(fontWeight = FontWeight.Bold),
@@ -29,22 +35,15 @@ private val ExpressiveType = Typography().let {
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun NovaTheme(mode: Int, content: @Composable () -> Unit) {
     val dark = when (mode) { 1 -> false; 2, 3 -> true; else -> isSystemInDarkTheme() }
     val ctx = LocalContext.current
     var scheme = when {
         Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+        dark -> SeedDark
+        else -> SeedLight
     }
     if (mode == 3) scheme = scheme.copy(background = Color.Black, surface = Color.Black)
-    MaterialExpressiveTheme(
-        colorScheme = scheme,
-        motionScheme = MotionScheme.expressive(),   // springy, bouncy spatial motion
-        shapes = ExpressiveShapes,
-        typography = ExpressiveType,
-        content = content,
-    )
+    MaterialTheme(colorScheme = scheme, shapes = NovaShapes, typography = NovaType, content = content)
 }

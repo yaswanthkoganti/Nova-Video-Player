@@ -21,7 +21,7 @@ object Smb {
             setProperty("jcifs.smb.client.maxVersion", "SMB311")
         }
         val base = BaseContext(PropertyConfiguration(props))
-        return if (user.isBlank()) base.withCredentials(NtlmPasswordAuthenticator(null, "guest", ""))
+        return if (user.isBlank()) base.withGuestCredentials()
         else base.withCredentials(NtlmPasswordAuthenticator(null, user, pass))
     }
 
@@ -34,7 +34,6 @@ object Smb {
             .sortedWith(compareBy({ !it.isDir }, { it.name.lowercase() }))
     }
 
-    /** libVLC understands smb://user:pass@host/path directly. */
     fun playUrl(url: String, user: String, pass: String): String =
         if (user.isBlank()) url
         else url.replaceFirst("smb://", "smb://${URLEncoder.encode(user, "UTF-8")}:${URLEncoder.encode(pass, "UTF-8")}@")

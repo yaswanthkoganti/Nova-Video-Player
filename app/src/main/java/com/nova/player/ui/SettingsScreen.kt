@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.Preferences
@@ -60,45 +61,58 @@ fun SettingsScreen(repo: SettingsRepo, s: Settings, onBack: () -> Unit) {
             SectionTitle("Player colours")
             Text("Controls (play button, active icons)")
             ColorSwatches(s.controlColor, withHue = true) { set(K.controlColor, it) }
-            Text("Seek bar (blank \"A\" follows the controls colour)", Modifier.padding(top = 12.dp))
+            Text("Seek bar", Modifier.padding(top = 12.dp))
             ColorSwatches(s.seekColor, withHue = true) { set(K.seekColor, it) }
 
             SectionTitle("Subtitles")
             Text("Position")
-            Chips(listOf("Fixed", "Auto (follow video aspect ratio)"), s.subPosMode) { set(K.subPosMode, it) }
+            Chips(listOf("Manual", "Auto (follow video)", "On picture"), s.subPosMode) { set(K.subPosMode, it) }
             Text(
-                "Auto moves subtitles into the black bar of letterboxed films and otherwise keeps them just above the picture's bottom edge. Applies to the Media3 engine.",
+                "Manual uses a fixed height from the screen bottom. Auto centers subtitles in the " +
+                    "black bar of a letterboxed film when there's room, otherwise sits just above the " +
+                    "picture. On picture always stays on the video itself. Applies to the Media3 engine " +
+                    "— you can also adjust this live, on screen, from the player's subtitle menu.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
             )
-            Slide("Size: ${(s.subScale * 100).roundToInt()}%", s.subScale, 0.5f..2f, 0) { set(K.subScale, (it * 20).roundToInt() / 20f) }
+            Slide(
+                "Height: ${(s.subManualFraction * 100).roundToInt()}%", s.subManualFraction, 0f..0.4f, 0,
+            ) { set(K.subManualFraction, (it * 100).roundToInt() / 100f) }
+            Text("Size: ${(s.subScale * 100).roundToInt()}%", Modifier.padding(top = 8.dp))
+            Slider(s.subScale.coerceIn(0.5f, 2f), { set(K.subScale, (it * 20).roundToInt() / 20f) }, valueRange = 0.5f..2f)
             Text("Colour", Modifier.padding(top = 8.dp))
             Chips(listOf("White", "Yellow", "Cyan", "Green"), s.subColor) { set(K.subColor, it) }
             Text("Background", Modifier.padding(top = 8.dp))
             Chips(listOf("None", "Translucent", "Solid"), s.subBg) { set(K.subBg, it) }
-            Slide("Height above ${if (s.subPosMode == 1) "video edge" else "screen bottom"}: ${(s.subBottom * 100).roundToInt()}%", s.subBottom, 0f..0.4f, 0) { set(K.subBottom, (it * 100).roundToInt() / 100f) }
+
+            SectionTitle("Speech-to-text server (open source)")
+            Text(
+                "Used to generate subtitles for languages with no offline model — Telugu, Tamil, " +
+                    "Malayalam and others. Point this at a server you run yourself, free and open " +
+                    "source, speaking the same simple API as OpenAI's Whisper: whisper.cpp's bundled " +
+                    "\"server\" example, or a faster-whisper-based server such as \"speaches\" / " +
+                    "whisper-asr-webservice. No account or API key needed for most of these — leave the " +
+                    "key blank.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            var sttUrl by remember(s.sttServerUrl) { mutableStateOf(s.sttServerUrl) }
+            var sttKey by remember(s.sttKey) { mutableStateOf(s.sttKey) }
+            var sttModel by remember(s.sttModel) { mutableStateOf(s.sttModel) }
+            OutlinedTextField(
+                sttUrl, { sttUrl = it; set(K.sttServerUrl, it) },
+                label = { Text("Server URL, e.g. http://192.168.1.50:9000/v1") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+            OutlinedTextField(sttModel, { sttModel = it; set(K.sttModel, it) }, label = { Text("Model name") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            OutlinedTextField(sttKey, { sttKey = it; set(K.sttKey, it) }, label = { Text("API key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
 
             SectionTitle("OpenSubtitles (online subtitle search)")
             Text("Create a free account and API key at opensubtitles.com. Stored only on this device.", style = MaterialTheme.typography.bodySmall)
-            var key by remember(s.osApiKey) { mutableStateOf(s.osApiKey) }
-            var usr by remember(s.osUser) { mutableStateOf(s.osUser) }
-            var pwd by remember(s.osPass) { mutableStateOf(s.osPass) }
-            OutlinedTextField(key, { key = it; set(K.osKey, it) }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-            OutlinedTextField(usr, { usr = it; set(K.osUser, it) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-            OutlinedTextField(pwd, { pwd = it; set(K.osPass, it) }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-
-            SectionTitle("Cloud transcription (Whisper API)")
-            Text(
-                "Needed for Tamil and Malayalam subtitles (no offline model exists) and optional for others. Works with OpenAI " +
-                    "(https://api.openai.com/v1, whisper-1) or Groq (https://api.groq.com/openai/v1, whisper-large-v3-turbo). " +
-                    "Audio is uploaded to that service (~10 MB per 5 minutes).",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            var wUrl by remember(s.whisperUrl) { mutableStateOf(s.whisperUrl) }
-            var wKey by remember(s.whisperKey) { mutableStateOf(s.whisperKey) }
-            var wModel by remember(s.whisperModel) { mutableStateOf(s.whisperModel) }
-            OutlinedTextField(wUrl, { wUrl = it; set(K.whisperUrl, it) }, label = { Text("Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-            OutlinedTextField(wModel, { wModel = it; set(K.whisperModel, it) }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-            OutlinedTextField(wKey, { wKey = it; set(K.whisperKey, it) }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            var osKey by remember(s.osApiKey) { mutableStateOf(s.osApiKey) }
+            var osUser by remember(s.osUser) { mutableStateOf(s.osUser) }
+            var osPass by remember(s.osPass) { mutableStateOf(s.osPass) }
+            OutlinedTextField(osKey, { osKey = it; set(K.osKey, it) }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            OutlinedTextField(osUser, { osUser = it; set(K.osUser, it) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            OutlinedTextField(osPass, { osPass = it; set(K.osPass, it) }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -106,7 +120,7 @@ fun SettingsScreen(repo: SettingsRepo, s: Settings, onBack: () -> Unit) {
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Switch(checked, onChange)
     }

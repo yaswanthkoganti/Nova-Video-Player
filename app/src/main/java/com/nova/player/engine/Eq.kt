@@ -3,7 +3,6 @@ package com.nova.player.engine
 import android.media.audiofx.Equalizer
 import org.videolan.libvlc.MediaPlayer
 
-/** android.media.audiofx.Equalizer bound to ExoPlayer's audio session. */
 class Media3Eq : EqController {
     private var eq: Equalizer? = null
     private var lv = FloatArray(5)
@@ -13,9 +12,9 @@ class Media3Eq : EqController {
     private var hi = 12f
     private var names: List<String> = emptyList()
 
-    fun bind(session: Int) {
+    fun bind(sessionId: Int) {
         runCatching { eq?.release() }
-        eq = runCatching { Equalizer(0, session) }.getOrNull()
+        eq = runCatching { Equalizer(0, sessionId) }.getOrNull()
         eq?.let { e ->
             val n = e.numberOfBands.toInt()
             freqs = (0 until n).map { e.getCenterFreq(it.toShort()) / 1000 }
@@ -54,7 +53,6 @@ class Media3Eq : EqController {
     }
 }
 
-/** libVLC's built-in 10-band equalizer. */
 class VlcEq(private val mp: MediaPlayer) : EqController {
     private val n = MediaPlayer.Equalizer.getBandCount()
     private var eq = MediaPlayer.Equalizer.create()

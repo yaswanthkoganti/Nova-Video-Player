@@ -1,2 +1,4 @@
 -keep class org.videolan.libvlc.** { *; }
 -keep class androidx.media3.** { *; }
+-keep class org.vosk.** { *; }
+-dontwarn org.slf4j.**

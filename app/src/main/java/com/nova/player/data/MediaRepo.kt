@@ -12,7 +12,6 @@ data class VideoItem(
     val folder: String, val added: Long, val width: Int, val height: Int,
 )
 
-/** "Episode 2" sorts before "Episode 10". */
 val Natural = Comparator<String> { a, b ->
     val split = Regex("(?<=\\d)(?=\\D)|(?<=\\D)(?=\\d)")
     val x = a.split(split); val y = b.split(split)

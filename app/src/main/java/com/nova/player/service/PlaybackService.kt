@@ -18,7 +18,6 @@ object PlaybackHolder {
     @Volatile var player: Player? = null
 }
 
-/** Exposes the running ExoPlayer to a MediaSession so playback survives leaving the app (notification + lock screen). */
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
 

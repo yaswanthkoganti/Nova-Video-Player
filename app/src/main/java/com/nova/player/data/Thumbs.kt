@@ -10,7 +10,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
-/** Seek-bar preview frames (cached in 3-second buckets, decoded on one background thread). */
 class ThumbProvider(private val ctx: Context) {
     private val executor = Executors.newSingleThreadExecutor()
     private val dispatcher = executor.asCoroutineDispatcher()

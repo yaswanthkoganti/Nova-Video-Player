@@ -20,7 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,7 +32,7 @@ import com.nova.player.engine.fmtTime
 private const val ALL = "All videos"
 private val SORTS = listOf("Name", "Newest", "Largest", "Longest")
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(onOpenSettings: () -> Unit, onPlay: (Uri) -> Unit) {
     val ctx = LocalContext.current
@@ -59,12 +58,9 @@ fun LibraryScreen(onOpenSettings: () -> Unit, onPlay: (Uri) -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(onPlay) }
     BackHandler(folder != null) { folder = null }
 
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(modifier = Modifier.nestedScroll(scroll.nestedScrollConnection), topBar = {
-        LargeFlexibleTopAppBar(
+    Scaffold(topBar = {
+        TopAppBar(
             title = { Text(folder ?: "Nova Player") },
-            subtitle = { Text("${videos.size} videos") },
-            scrollBehavior = scroll,
             actions = {
                 IconButton({ showStream = true }) { Icon(Icons.Default.Link, "Network stream") }
                 IconButton({ picker.launch(arrayOf("video/*", "application/octet-stream")) }) { Icon(Icons.Default.FolderOpen, "Open file") }
@@ -77,7 +73,7 @@ fun LibraryScreen(onOpenSettings: () -> Unit, onPlay: (Uri) -> Unit) {
                     }
                 }
                 IconButton(onOpenSettings) { Icon(Icons.Default.Settings, "Settings") }
-            }
+            },
         )
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {

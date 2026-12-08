@@ -22,10 +22,8 @@ import java.nio.ByteOrder
 import java.util.zip.ZipInputStream
 
 object Langs {
-    /** Languages with a small OFFLINE Vosk model. code -> (name, model folder). Model names: verify at alphacephei.com/vosk/models */
-    val gen = linkedMapOf(
+    val offline = linkedMapOf(
         "en" to ("English" to "vosk-model-small-en-us-0.15"),
-        "te" to ("Telugu" to "vosk-model-small-te-0.42"),
         "hi" to ("Hindi" to "vosk-model-small-hi-0.22"),
         "es" to ("Spanish" to "vosk-model-small-es-0.42"),
         "fr" to ("French" to "vosk-model-small-fr-0.22"),
@@ -37,30 +35,30 @@ object Langs {
         "zh" to ("Chinese" to "vosk-model-small-cn-0.22"),
     )
 
-    /** Languages offered for generation: every offline one plus Whisper-only languages (Tamil, Malayalam, ...). */
-    val cloud: Map<String, String> = LinkedHashMap<String, String>().apply {
-        put("te", "Telugu"); put("ta", "Tamil"); put("ml", "Malayalam")
-        gen.forEach { (k, v) -> if (k !in this) put(k, v.first) }
-        put("kn", "Kannada"); put("bn", "Bengali"); put("mr", "Marathi"); put("ar", "Arabic"); put("ko", "Korean"); put("tr", "Turkish")
-    }
-
-    /** On-device translation targets (ML Kit). Malayalam is NOT supported by ML Kit Translate. */
-    val tr = listOf(
-        "en" to "English", "te" to "Telugu", "ta" to "Tamil", "hi" to "Hindi", "kn" to "Kannada", "bn" to "Bengali",
-        "mr" to "Marathi", "gu" to "Gujarati", "ur" to "Urdu", "es" to "Spanish", "fr" to "French", "de" to "German",
-        "it" to "Italian", "pt" to "Portuguese", "ru" to "Russian", "ar" to "Arabic", "ja" to "Japanese",
-        "zh" to "Chinese", "ko" to "Korean", "tr" to "Turkish",
+    val serverOnly = linkedMapOf(
+        "te" to "Telugu", "ta" to "Tamil", "ml" to "Malayalam",
+        "kn" to "Kannada", "bn" to "Bengali", "mr" to "Marathi",
+        "ar" to "Arabic", "ko" to "Korean", "tr" to "Turkish",
     )
 
-    /** OpenSubtitles supports Malayalam too. */
-    val search = tr + ("ml" to "Malayalam")
+    val generation: List<Pair<String, String>> =
+        offline.map { it.key to it.value.first } + serverOnly.map { it.key to it.value }
 
-    fun osCode(c: String) = if (c == "zh") "zh-cn" else c
+    val translate = listOf(
+        "en" to "English", "hi" to "Hindi", "te" to "Telugu", "ta" to "Tamil", "kn" to "Kannada",
+        "bn" to "Bengali", "mr" to "Marathi", "gu" to "Gujarati", "ur" to "Urdu", "es" to "Spanish",
+        "fr" to "French", "de" to "German", "it" to "Italian", "pt" to "Portuguese", "ru" to "Russian",
+        "ar" to "Arabic", "ja" to "Japanese", "zh" to "Chinese", "ko" to "Korean", "tr" to "Turkish",
+    )
+
+    val search = translate + ("ml" to "Malayalam")
+
+    fun openSubtitlesCode(c: String) = if (c == "zh") "zh-cn" else c
 }
 
 class ModelManager(private val ctx: Context) {
     suspend fun ensure(code: String, status: (String) -> Unit): File = withContext(Dispatchers.IO) {
-        val name = Langs.gen[code]?.second ?: error("No offline model for $code")
+        val name = Langs.offline[code]?.second ?: error("No offline model for $code")
         val dir = File(ctx.filesDir, "vosk/$name")
         if (File(dir, "am").exists()) return@withContext dir
         File(ctx.filesDir, "vosk").mkdirs()
@@ -87,7 +85,7 @@ class ModelManager(private val ctx: Context) {
             while (true) {
                 val e = z.nextEntry ?: break
                 val out = File(root, e.name)
-                if (!out.canonicalPath.startsWith(root.canonicalPath)) continue // zip-slip guard
+                if (!out.canonicalPath.startsWith(root.canonicalPath)) continue
                 if (e.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); out.outputStream().use { z.copyTo(it) } }
             }
         }
@@ -96,7 +94,6 @@ class ModelManager(private val ctx: Context) {
     }
 }
 
-/** Decodes any audio track to 16 kHz mono signed-16-bit little-endian PCM and streams it in ~1 s blocks. */
 object PcmDecoder {
     suspend fun decode(ctx: Context, uri: Uri, onPcm: suspend (ByteArray) -> Unit, onProgress: (Float) -> Unit) {
         val ex = MediaExtractor()
@@ -135,7 +132,6 @@ object PcmDecoder {
                     val bytes = ByteArray(info.size)
                     ob.position(info.offset); ob.get(bytes, 0, info.size)
                     codec.releaseOutputBuffer(o, false)
-                    // downmix to mono + box-filter decimate to 16 kHz
                     val sb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                     val step = srcRate / 16000.0
                     while (sb.remaining() >= ch) {
@@ -164,7 +160,6 @@ object PcmDecoder {
     }
 }
 
-/** Offline speech recognition (Vosk). */
 object Transcriber {
     suspend fun transcribe(ctx: Context, uri: Uri, modelDir: File, onProgress: (Float) -> Unit): List<Cue> =
         withContext(Dispatchers.Default) {
@@ -199,16 +194,13 @@ object Transcriber {
         }
 }
 
-/**
- * Whisper via any OpenAI-compatible endpoint (OpenAI, Groq, self-hosted). Supports Telugu, Tamil, Malayalam and ~90 more.
- * Audio is cut into 5-minute 16 kHz mono WAV parts (~9.6 MB each) and uploaded one by one.
- */
-object CloudWhisper {
+object OpenSttServer {
     private const val CHUNK_SECONDS = 300
 
     suspend fun transcribe(
         ctx: Context, uri: Uri, baseUrl: String, key: String, model: String, lang: String, status: (String) -> Unit,
     ): List<Cue> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) error("Set a speech-to-text server URL in Settings first")
         val cues = mutableListOf<Cue>()
         val buf = ByteArrayOutputStream()
         val bytesPerChunk = CHUNK_SECONDS * 16000 * 2
@@ -247,7 +239,7 @@ object CloudWhisper {
         val c = URL(baseUrl.trimEnd('/') + "/audio/transcriptions").openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true
         c.connectTimeout = 20_000; c.readTimeout = 180_000
-        c.setRequestProperty("Authorization", "Bearer $key")
+        if (key.isNotBlank()) c.setRequestProperty("Authorization", "Bearer $key")
         c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         c.setChunkedStreamingMode(0)
         c.outputStream.use { o ->
@@ -256,7 +248,6 @@ object CloudWhisper {
             }
             field("model", model)
             field("response_format", "verbose_json")
-            field("timestamp_granularities[]", "segment")
             field("language", lang)
             o.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".toByteArray())
             o.write(wav)
@@ -264,7 +255,7 @@ object CloudWhisper {
         }
         val code = c.responseCode
         val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
-        if (code >= 400) error("HTTP $code ${text.take(160)}")
+        if (code >= 400) error("Server returned HTTP $code: ${text.take(160)}")
         val json = JSONObject(text)
         val segs = json.optJSONArray("segments")
         if (segs != null && segs.length() > 0) {
@@ -286,7 +277,7 @@ object Translator {
             TranslatorOptions.Builder()
                 .setSourceLanguage(TranslateLanguage.fromLanguageTag(src) ?: error("On-device translation doesn't support: $src"))
                 .setTargetLanguage(TranslateLanguage.fromLanguageTag(dst) ?: error("On-device translation doesn't support: $dst"))
-                .build()
+                .build(),
         )
         try {
             tr.downloadModelIfNeeded().await()

@@ -11,9 +11,9 @@ import com.nova.player.data.*
 import com.nova.player.engine.*
 import com.nova.player.net.CastController
 import com.nova.player.service.BackgroundAudio
-import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import java.io.File
 
 data class UiState(
     val uri: String = "",
@@ -47,16 +47,19 @@ private enum class Kind { MEDIA3, VLC }
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
-    private val ctx = app.applicationContext
+    private val ctx: Context = app.applicationContext
     private val dao = NovaDb.get(ctx).dao()
-
     private val repo = SettingsRepo(ctx)
+
     val settings = repo.flow.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
 
     val engineFlow = MutableStateFlow<PlayerEngine?>(null)
     val playback: StateFlow<EngineState> = engineFlow
         .flatMapLatest { it?.state ?: flowOf(EngineState()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, EngineState())
+    val cues: StateFlow<List<SubCue>> = engineFlow
+        .flatMapLatest { it?.cues ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _ui = MutableStateFlow(UiState())
     val ui = _ui.asStateFlow()
@@ -72,6 +75,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var opened = false
     private var endedHandled = false
     private val engine get() = engineFlow.value
+    private val thumbs = ThumbProvider(ctx)
+    val thumb: StateFlow<Bitmap?> = _ui.map { it.seekPreview }.distinctUntilChanged().debounce(40)
+        .mapLatest { ms -> if (ms == null) null else thumbs.frameAt(ms) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // ---------- lifecycle ----------
 
@@ -83,8 +90,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val items = runCatching { MediaRepo.load(ctx) }.getOrDefault(emptyList())
             val me = items.find { it.uri == uri }
             playlist = if (me != null)
-                items.filter { it.folder == me.folder }.sortedWith(compareBy(Natural) { it.title })
-                    .map { it.uri to it.title }
+                items.filter { it.folder == me.folder }.sortedWith(compareBy(Natural) { it.title }).map { it.uri to it.title }
             else listOf(uri to (uri.lastPathSegment?.substringAfterLast('/') ?: "Video"))
             index = playlist.indexOfFirst { it.first == uri }.coerceAtLeast(0)
             kind = if (s.engine == EnginePref.VLC || uri.scheme == "smb") Kind.VLC else Kind.MEDIA3
@@ -98,8 +104,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val s = settings.value
         val wanted = if (kind == Kind.VLC) "libVLC" else "Media3"
         val old = engine
-        val e = old?.takeIf { it.name == wanted }
-            ?: (if (kind == Kind.VLC) VlcEngine(ctx) else Media3Engine(ctx))
+        val e = old?.takeIf { it.name == wanted } ?: (if (kind == Kind.VLC) VlcEngine(ctx) else Media3Engine(ctx))
         val saved = dao.state(uri.toString())
         val start = forceStartMs ?: if (s.resumePlayback && saved != null &&
             saved.positionMs > 5_000 && saved.positionMs < saved.durationMs - 10_000) saved.positionMs else 0L
@@ -110,9 +115,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (e !== old) { engineFlow.value = e; old?.release() }
         (e as? Media3Engine)?.title = title
         thumbs.setSource(uri)
+        e.setEnhance(if (e.caps.enhance) _ui.value.enhance else Enhance())
         e.load(uri, start, userSpeed)
-        e.setEnhance(_ui.value.enhance)
-        e.setSubtitleStyle(subColorInt(s.subColor), subBgInt(s.subBg), s.subBottom, s.subPosMode == 1)
         e.setResize(resize)
         e.setVolumeBoost(100)
         e.setSkipSilence(s.skipSilence)
@@ -124,12 +128,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 uri = uri.toString(), title = title, engineName = e.name, resize = resize,
                 abA = null, abB = null, boost = 100, skipSilence = s.skipSilence && e.caps.skipSilence,
                 subDelay = saved?.subDelayMs ?: 0, audioDelay = saved?.audioDelayMs ?: 0,
-                seekPreview = null, hasNext = index < playlist.lastIndex, hasPrev = index > 0, hasSub = false, subResults = emptyList(),
+                seekPreview = null, hasNext = index < playlist.lastIndex, hasPrev = index > 0,
+                hasSub = false, subResults = emptyList(),
             )
         }
         showControlsBriefly()
 
-        // Restore per-video track choices + delays once tracks exist.
         viewModelScope.launch {
             withTimeoutOrNull(8_000) { e.state.first { it.audio.isNotEmpty() || it.durationMs > 0 } }
             saved?.let { st ->
@@ -141,14 +145,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startTickers() {
-        // live-apply subtitle appearance/position changes made from the player sheets
-        viewModelScope.launch {
-            settings.collect { s ->
-                engine?.setSubtitleStyle(subColorInt(s.subColor), subBgInt(s.subBg), s.subBottom, s.subPosMode == 1)
-                engine?.setSubtitleScale(s.subScale)
-            }
-        }
-        // A-B loop
         viewModelScope.launch {
             while (true) {
                 delay(100)
@@ -158,15 +154,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 if (a != null && b != null && e.state.value.positionMs >= b) e.seekTo(a, exact = true)
             }
         }
-        // periodic persistence
         viewModelScope.launch { while (true) { delay(5_000); persist() } }
-        // ended + engine fallback
         viewModelScope.launch {
             playback.collect { s ->
                 if (s.ended && !endedHandled) { endedHandled = true; onEnded() }
                 val err = s.error
-                if (err != null && err.recoverableByOtherEngine && kind == Kind.MEDIA3 &&
-                    settings.value.engine == EnginePref.AUTO) {
+                if (err != null && err.recoverableByOtherEngine && kind == Kind.MEDIA3 && settings.value.engine == EnginePref.AUTO) {
                     kind = Kind.VLC
                     startEngine(s.positionMs)
                     hud("Switched to libVLC for this file")
@@ -178,7 +171,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun onEnded() {
         val u = _ui.value
         when {
-            u.sleepAtEnd -> { _ui.update { it.copy(sleepAtEnd = false) } }
+            u.sleepAtEnd -> _ui.update { it.copy(sleepAtEnd = false) }
             settings.value.autoPlayNext && u.hasNext -> next()
         }
     }
@@ -201,6 +194,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun pauseIfPlaying() { if (playback.value.playing) engine?.pause() }
+
     override fun onCleared() {
         BackgroundAudio.stop(ctx)
         cast.release()
@@ -326,13 +320,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleLock() { _ui.update { it.copy(locked = !it.locked, controlsVisible = true) }; hud(if (_ui.value.locked) "Locked" else "Unlocked") }
     fun setPip(on: Boolean) { _ui.update { it.copy(pip = on) } }
 
-    // ---------- seek thumbnails ----------
-
-    private val thumbs = ThumbProvider(ctx)
-    val thumb: StateFlow<Bitmap?> = _ui.map { it.seekPreview }.distinctUntilChanged().debounce(40)
-        .mapLatest { ms -> if (ms == null) null else thumbs.frameAt(ms) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
     // ---------- video enhancement ----------
 
     fun setEnhance(e: Enhance) { engine?.setEnhance(e); _ui.update { it.copy(enhance = e) } }
@@ -342,7 +329,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun startBackground(c: Context) { (engine as? Media3Engine)?.let { BackgroundAudio.start(c, it.exoPlayer) } }
     fun stopBackground(c: Context) = BackgroundAudio.stop(c)
 
-    // ---------- subtitles: load / AI generate / translate / online search ----------
+    // ---------- subtitles ----------
 
     private var lastSub: File? = null
     private fun busy(t: String?) = _ui.update { it.copy(busy = t) }
@@ -365,26 +352,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** [cloud] = Whisper API (needed for Tamil/Malayalam); otherwise offline Vosk. */
-    fun generateSubs(lang: String, cloud: Boolean) {
+    fun generateSubs(lang: String, useServer: Boolean) {
         val uri = playlist.getOrNull(index)?.first ?: return
         val s = settings.value
         viewModelScope.launch {
             try {
-                val cues = if (cloud) {
-                    if (s.whisperKey.isBlank()) { hud("Add your Whisper API key in Settings"); return@launch }
-                    CloudWhisper.transcribe(ctx, uri, s.whisperUrl, s.whisperKey, s.whisperModel, lang) { busy(it) }
+                val cuesList = if (useServer || lang !in Langs.offline) {
+                    if (s.sttServerUrl.isBlank()) { hud("Set a speech-to-text server URL in Settings"); return@launch }
+                    OpenSttServer.transcribe(ctx, uri, s.sttServerUrl, s.sttKey, s.sttModel, lang) { busy(it) }
                 } else {
                     busy("Preparing speech model…")
                     val dir = ModelManager(ctx).ensure(lang) { busy(it) }
                     busy("Transcribing 0%")
                     Transcriber.transcribe(ctx, uri, dir) { busy("Transcribing ${(it * 100).toInt()}%") }
                 }
-                if (cues.isEmpty()) { hud("No speech found"); return@launch }
-                val f = File(ctx.cacheDir, "auto_${System.nanoTime()}_$lang.srt").apply { writeText(toSrt(cues)) }
+                if (cuesList.isEmpty()) { hud("No speech found"); return@launch }
+                val f = File(ctx.cacheDir, "auto_${System.nanoTime()}_$lang.srt").apply { writeText(toSrt(cuesList)) }
                 useSubtitle(f)
-                hud("Subtitles generated (${cues.size} lines)")
-            } catch (e: Exception) { hud("Failed: ${e.message}") } finally { busy(null) }
+                hud("Subtitles generated (${cuesList.size} lines)")
+            } catch (e: Exception) {
+                hud("Failed: ${e.message}")
+            } finally { busy(null) }
         }
     }
 
@@ -392,14 +380,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val f = lastSub ?: run { hud("Load or generate a subtitle first"); return }
         viewModelScope.launch {
             try {
-                val cues = parseSrt(f.readText())
-                if (cues.isEmpty()) { hud("Only SRT subtitles can be translated"); return@launch }
+                val cuesList = parseSrt(f.readText())
+                if (cuesList.isEmpty()) { hud("Only SRT subtitles can be translated"); return@launch }
                 busy("Downloading translation model…")
-                val out = Translator.translate(cues, src, dst) { busy("Translating ${(it * 100).toInt()}%") }
+                val out = Translator.translate(cuesList, src, dst) { busy("Translating ${(it * 100).toInt()}%") }
                 val nf = File(ctx.cacheDir, "tr_${System.nanoTime()}_$dst.srt").apply { writeText(toSrt(out)) }
                 useSubtitle(nf)
                 hud("Translated to $dst")
-            } catch (e: Exception) { hud("Translate failed: ${e.message}") } finally { busy(null) }
+            } catch (e: Exception) {
+                hud("Translate failed: ${e.message}")
+            } finally { busy(null) }
         }
     }
 
@@ -415,10 +405,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             busy("Searching…")
             try {
-                val r = OpenSubtitles(s.osApiKey, s.osUser, s.osPass).search(cleanTitle(_ui.value.title), Langs.osCode(lang))
+                val r = OpenSubtitles(s.osApiKey, s.osUser, s.osPass).search(cleanTitle(_ui.value.title), Langs.openSubtitlesCode(lang))
                 _ui.update { it.copy(subResults = r) }
                 if (r.isEmpty()) hud("No results")
-            } catch (e: Exception) { hud("Search failed: ${e.message}") } finally { busy(null) }
+            } catch (e: Exception) {
+                hud("Search failed: ${e.message}")
+            } finally { busy(null) }
         }
     }
 
@@ -431,15 +423,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 OpenSubtitles(s.osApiKey, s.osUser, s.osPass).download(r.fileId, dest)
                 useSubtitle(dest)
                 hud("Subtitle added")
-            } catch (e: Exception) { hud("Download failed: ${e.message}") } finally { busy(null) }
+            } catch (e: Exception) {
+                hud("Download failed: ${e.message}")
+            } finally { busy(null) }
         }
     }
 
     // ---------- Chromecast ----------
 
-    private val cast = CastController(ctx,
+    private val cast = CastController(
+        ctx,
         onStarted = { name -> castCurrent(name) },
-        onEnded = { pos -> _ui.update { it.copy(castName = null) }; engine?.seekTo(pos); engine?.play() })
+        onEnded = { pos -> _ui.update { it.copy(castName = null) }; engine?.seekTo(pos); engine?.play() },
+    )
 
     private fun castCurrent(name: String) {
         val e = engine ?: return
@@ -452,7 +448,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun castToggle() = cast.toggle()
     fun castStop() = cast.stop()
 
-    // ---------- persisted preferences (used by in-player quick settings) ----------
+    // ---------- persisted preferences ----------
 
     fun <T> setPref(key: Preferences.Key<T>, value: T) { viewModelScope.launch { repo.set(key, value) } }
 }

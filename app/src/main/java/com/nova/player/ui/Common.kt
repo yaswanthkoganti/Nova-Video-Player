@@ -27,11 +27,10 @@ fun Chips(items: List<String>, selected: Int, onPick: (Int) -> Unit) {
 fun SectionTitle(text: String) {
     Text(
         text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
     )
 }
 
-/** 0 = "automatic" (theme colour). */
 val AccentPalette = listOf(
     0, 0xFFFF5252.toInt(), 0xFFFF9100.toInt(), 0xFFFFD740.toInt(), 0xFF76FF03.toInt(), 0xFF00E676.toInt(),
     0xFF18FFFF.toInt(), 0xFF40C4FF.toInt(), 0xFF7C4DFF.toInt(), 0xFFE040FB.toInt(), 0xFFFF4081.toInt(), 0xFFFFFFFF.toInt(),

@@ -14,30 +14,25 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.nova.player.net.*
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NetworkScreen(onOpenSettings: () -> Unit, onPlay: (Uri) -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            TopAppBar(
                 title = { Text("Network") },
-                subtitle = { Text("DLNA / UPnP · SMB shares") },
-                scrollBehavior = scroll,
                 actions = { IconButton(onOpenSettings) { Icon(Icons.Default.Settings, "Settings") } },
             )
-        }
+        },
     ) { pad ->
         Column(Modifier.padding(pad)) {
-            PrimaryTabRow(tab) {
+            TabRow(tab) {
                 Tab(tab == 0, { tab = 0 }, text = { Text("DLNA") })
                 Tab(tab == 1, { tab = 1 }, text = { Text("SMB") })
             }
@@ -46,7 +41,6 @@ fun NetworkScreen(onOpenSettings: () -> Unit, onPlay: (Uri) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DlnaTab(onPlay: (Uri) -> Unit) {
     val ctx = LocalContext.current
@@ -73,7 +67,7 @@ private fun DlnaTab(onPlay: (Uri) -> Unit) {
                     scanning = true
                     scope.launch { devices = runCatching { Dlna.discover(ctx) }.getOrDefault(emptyList()); scanning = false }
                 }) { Text("Scan network") }
-                if (scanning) { Spacer(Modifier.width(16.dp)); LoadingIndicator(Modifier.size(36.dp)) }
+                if (scanning) { Spacer(Modifier.width(16.dp)); CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
             }
             if (!scanning && devices.isEmpty()) Text("No servers yet. Make sure your phone is on the same Wi-Fi.", Modifier.padding(horizontal = 16.dp))
             LazyColumn {
@@ -102,7 +96,6 @@ private fun DlnaTab(onPlay: (Uri) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SmbTab(onPlay: (Uri) -> Unit) {
     val scope = rememberCoroutineScope()
@@ -135,7 +128,7 @@ private fun SmbTab(onPlay: (Uri) -> Unit) {
             OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button({ if (host.isNotBlank()) open("smb://${host.trim()}/") }) { Text("Connect") }
-                if (loading) { Spacer(Modifier.width(16.dp)); LoadingIndicator(Modifier.size(36.dp)) }
+                if (loading) { Spacer(Modifier.width(16.dp)); CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
             }
             err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text("SMB files play with the libVLC engine.", style = MaterialTheme.typography.bodySmall)

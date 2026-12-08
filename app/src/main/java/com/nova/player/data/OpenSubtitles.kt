@@ -8,7 +8,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/** Minimal OpenSubtitles.com REST v1 client. Needs the user's own API key (+ account for downloads). */
 class OpenSubtitles(private val apiKey: String, private val user: String, private val pass: String) {
     data class Result(val fileId: Long, val name: String, val lang: String, val downloads: Int)
 
@@ -18,7 +17,7 @@ class OpenSubtitles(private val apiKey: String, private val user: String, privat
         val c = URL(base + path).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000; c.readTimeout = 30_000
         c.setRequestProperty("Api-Key", apiKey)
-        c.setRequestProperty("User-Agent", "NovaPlayer v0.2")
+        c.setRequestProperty("User-Agent", "NovaPlayer v0.4")
         c.setRequestProperty("Accept", "application/json")
         token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
         if (body != null) {

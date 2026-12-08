@@ -4,76 +4,90 @@ import android.content.Context
 import android.graphics.Color
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.util.DisplayMetrics
+import android.view.View
+import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
+import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.util.Locale
 import kotlin.math.log10
 
-/** Hardware-accelerated, battery-friendly engine. Primary engine in AUTO mode. */
 @OptIn(UnstableApi::class)
 class Media3Engine(private val ctx: Context) : PlayerEngine {
     override val name = "Media3"
-    override val caps = Caps(subtitleDelay = false, audioDelay = false, maxBoost = 300, skipSilence = true, enhance = true)
+    override val caps = Caps(
+        subtitleDelay = false, audioDelay = false, maxBoost = 300, skipSilence = true,
+        enhance = true, customSubtitlePosition = true,
+    )
 
     private val _state = MutableStateFlow(EngineState())
     override val state = _state.asStateFlow()
+    private val _cues = MutableStateFlow<List<SubCue>>(emptyList())
+    override val cues = _cues.asStateFlow()
+
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
     private val player: ExoPlayer = ExoPlayer.Builder(
         ctx,
         DefaultRenderersFactory(ctx)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-            .setEnableDecoderFallback(true)
+            .setEnableDecoderFallback(true),
     ).build()
 
-    private var enhancer: LoudnessEnhancer? = null
     private val media3Eq = Media3Eq()
     override val eq: EqController get() = media3Eq
+
     private val enhanceParams = EnhanceParams()
-    private var enhanceInstalled = false
-    var title: String = ""
-    val exoPlayer: ExoPlayer get() = player
-    private data class SubStyle(val color: Int, val bg: Int, val bottom: Float, val auto: Boolean)
-    private val subStyle = mutableStateOf(SubStyle(Color.WHITE, Color.TRANSPARENT, 0.08f, true))
-    private val videoDims = mutableStateOf(0 to 0)
-    private val viewDims = mutableStateOf(0 to 0)
+    private var currentEnhance = Enhance()
+    private val screenSize: Pair<Int, Int> by lazy {
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
+        dm.widthPixels to dm.heightPixels
+    }
+
+    private var enhancer: LoudnessEnhancer? = null
     private var boost = 100
     private var current: Uri? = null
     private val extraSubs = mutableListOf<Uri>()
-    private val resize = mutableStateOf(ResizeMode.FIT)
-    private val subScale = mutableStateOf(1f)
+    private var resize = ResizeMode.FIT
+    var title: String = ""
+    val exoPlayer: ExoPlayer get() = player
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) = publish()
         override fun onIsPlayingChanged(isPlaying: Boolean) = publish()
         override fun onTracksChanged(tracks: Tracks) = publish()
-        override fun onVideoSizeChanged(videoSize: VideoSize) = publish()
         override fun onPlaybackParametersChanged(p: PlaybackParameters) = publish()
+        override fun onVideoSizeChanged(videoSize: VideoSize) = publish()
         override fun onAudioSessionIdChanged(audioSessionId: Int) = rebuildEnhancer(audioSessionId)
+
+        override fun onCues(cueGroup: CueGroup) {
+            _cues.value = cueGroup.cues.map { c: Cue -> SubCue(text = c.text, bitmap = c.bitmap, topOfScreen = false) }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
-            // IO/network errors (2xxx) can't be fixed by switching engines; decoder/container errors can.
             val recoverable = error.errorCode !in 2000..2999
+            if (error.errorCode in 7000..7999 && !currentEnhance.isIdentity) {
+                setEnhance(Enhance())
+            }
             _state.update { it.copy(error = EngineError(error.errorCodeName, recoverable)) }
         }
     }
@@ -81,7 +95,7 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
     init {
         player.addListener(listener)
         player.setAudioAttributes(
-            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true,
         )
         player.setHandleAudioBecomingNoisy(true)
         rebuildEnhancer(player.audioSessionId)
@@ -102,7 +116,6 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
         val dw = (vs.width * (if (vs.pixelWidthHeightRatio > 0f) vs.pixelWidthHeightRatio else 1f)).toInt()
         val effW = if (swap) vs.height else dw
         val effH = if (swap) dw else vs.height
-        videoDims.value = effW to effH
         _state.update {
             it.copy(
                 playing = player.isPlaying,
@@ -126,7 +139,7 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
                 val f = g.getTrackFormat(0)
                 val label = listOfNotNull(
                     f.label,
-                    f.language?.let { l -> Locale.forLanguageTag(l).displayLanguage.ifBlank { null } },
+                    f.language?.let { l -> runCatching { Locale.forLanguageTag(l).displayLanguage }.getOrNull()?.ifBlank { null } },
                     if (type == C.TRACK_TYPE_AUDIO && f.channelCount > 0) "${f.channelCount}ch" else null,
                 ).distinct().joinToString(" · ").ifBlank { "Track ${gi + 1}" }
                 Track(gi.toString(), label, g.isSelected)
@@ -141,12 +154,14 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
 
     private fun applyBoost() {
         if (boost <= 100) {
-            enhancer?.setEnabled(false)
+            runCatching { enhancer?.setEnabled(false) }
             player.volume = boost / 100f
         } else {
             player.volume = 1f
-            enhancer?.setTargetGain((2000 * log10(boost / 100.0)).toInt()) // millibels
-            enhancer?.setEnabled(true)
+            runCatching {
+                enhancer?.setTargetGain((2000 * log10(boost / 100.0)).toInt())
+                enhancer?.setEnabled(true)
+            }
         }
     }
 
@@ -175,6 +190,7 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
         current = uri
         extraSubs.clear()
         _state.update { EngineState() }
+        _cues.value = emptyList()
         player.setMediaItem(buildItem(), startMs)
         player.setPlaybackSpeed(speed)
         player.prepare()
@@ -189,7 +205,7 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
         tick()
     }
 
-    override fun setSpeed(speed: Float) = player.setPlaybackParameters(PlaybackParameters(speed, 1f)) // pitch kept
+    override fun setSpeed(speed: Float) = player.setPlaybackParameters(PlaybackParameters(speed, 1f))
 
     override fun selectAudio(id: String) {
         val g = player.currentTracks.groups.getOrNull(id.toIntOrNull() ?: return) ?: return
@@ -202,6 +218,7 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
         val g = id?.toIntOrNull()?.let { player.currentTracks.groups.getOrNull(it) }
         if (g == null) {
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            _cues.value = emptyList()
         } else {
             b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0))
@@ -218,25 +235,25 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
         player.playWhenReady = wasPlaying
     }
 
-    // Media3 has no subtitle/audio delay: the UI hides these (caps) and AUTO mode can hand over to libVLC.
     override fun setSubtitleDelay(ms: Long) {}
     override fun setAudioDelay(ms: Long) {}
+    override fun setSubtitleScale(scale: Float) {}
 
-    override fun setSubtitleScale(scale: Float) { subScale.value = scale }
-    override fun setSubtitleStyle(color: Int, bgColor: Int, bottomFraction: Float, autoPosition: Boolean) {
-        subStyle.value = SubStyle(color, bgColor, bottomFraction, autoPosition)
-    }
-
-    override fun setEnhance(e: Enhance) {
-        enhanceParams.set(e)
-        if (!e.isIdentity && !enhanceInstalled) {
-            player.setVideoEffects(listOf(EnhanceEffect(enhanceParams)))
-            enhanceInstalled = true
-        }
-    }
-    override fun setResize(mode: ResizeMode) { resize.value = mode }
+    override fun setResize(mode: ResizeMode) { resize = mode }
     override fun setSkipSilence(on: Boolean) { player.skipSilenceEnabled = on }
     override fun setVolumeBoost(percent: Int) { boost = percent.coerceIn(0, caps.maxBoost); applyBoost() }
+
+    override fun setEnhance(e: Enhance) {
+        val needsRebuild = e.isIdentity != currentEnhance.isIdentity || e.upscale != currentEnhance.upscale
+        enhanceParams.set(e)
+        currentEnhance = e
+        if (needsRebuild) {
+            val (sw, sh) = screenSize
+            player.setVideoEffects(if (e.isIdentity) emptyList() else listOf(EnhanceEffect(enhanceParams, sw, sh)))
+            val pos = player.currentPosition
+            if (pos >= 0) seekTo(pos, exact = true)
+        }
+    }
 
     override fun stepFrame(forward: Boolean) {
         player.pause()
@@ -257,46 +274,27 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
 
     @Composable
     override fun Surface(modifier: Modifier) {
-        val mode by resize
-        val scale by subScale
-        val style by subStyle
-        val vdims by videoDims
-        val view by viewDims
-        val boxMod = when (mode) {
-            ResizeMode.R16_9 -> Modifier.aspectRatio(16 / 9f)
-            ResizeMode.R4_3 -> Modifier.aspectRatio(4 / 3f)
+        val boxModifier = when (resize) {
+            ResizeMode.R16_9 -> Modifier.aspectRatio(16f / 9f)
+            ResizeMode.R4_3 -> Modifier.aspectRatio(4f / 3f)
             else -> Modifier.fillMaxSize()
         }
         Box(modifier, contentAlignment = Alignment.Center) {
             AndroidView(
-                modifier = boxMod.onSizeChanged { viewDims.value = it.width to it.height },
+                modifier = boxModifier,
                 factory = { c ->
                     PlayerView(c).apply {
                         useController = false
                         setShutterBackgroundColor(Color.BLACK)
                         setPlayer(this@Media3Engine.player)
-                        subtitleView?.setStyle(
-                            CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
-                                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null)
-                        )
+                        subtitleView?.visibility = View.GONE
                     }
                 },
                 update = { v ->
-                    v.resizeMode = when (mode) {
-                        ResizeMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    v.resizeMode = when (resize) {
+                        ResizeMode.FIT, ResizeMode.R16_9, ResizeMode.R4_3 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                         ResizeMode.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        else -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                    }
-                    v.subtitleView?.apply {
-                        setStyle(CaptionStyleCompat(style.color, style.bg, Color.TRANSPARENT,
-                            CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null))
-                        setBottomPaddingFraction(
-                            subtitleBottomFraction(
-                                style.auto, style.bottom, mode == ResizeMode.FIT,
-                                vdims.first, vdims.second, view.first, view.second,
-                            )
-                        )
-                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
+                        ResizeMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                     }
                 },
             )

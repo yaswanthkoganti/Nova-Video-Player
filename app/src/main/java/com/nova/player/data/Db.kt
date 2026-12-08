@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
-/** Everything we remember per video: position, speed, tracks, delays, aspect. */
 @Entity
 data class VideoState(
     @PrimaryKey val uri: String,
