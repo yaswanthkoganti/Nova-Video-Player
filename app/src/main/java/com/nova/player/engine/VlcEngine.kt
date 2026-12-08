@@ -131,7 +131,7 @@ class VlcEngine(private val ctx: Context) : PlayerEngine {
 
     override fun setSkipSilence(on: Boolean) {}
     override fun setVolumeBoost(percent: Int) { mp.volume = percent.coerceIn(0, caps.maxBoost) }
-    override fun setEnhance(e: Enhance) {}
+    override fun setEnhance(e: Enhance, animate: Boolean) {}
 
     override fun stepFrame(forward: Boolean) {
         mp.pause()

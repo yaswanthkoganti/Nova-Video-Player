@@ -322,7 +322,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- video enhancement ----------
 
-    fun setEnhance(e: Enhance) { engine?.setEnhance(e); _ui.update { it.copy(enhance = e) } }
+    fun setEnhance(e: Enhance, animate: Boolean = false) {
+        engine?.setEnhance(e, animate)
+        _ui.update { it.copy(enhance = e) }
+    }
 
     // ---------- background audio ----------
 

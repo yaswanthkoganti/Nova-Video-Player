@@ -440,7 +440,7 @@ private fun SheetContent(
                         )
                         Spacer(Modifier.height(8.dp))
                         Chips(EnhancePresets.map { it.first }, EnhancePresets.indexOfFirst { it.second == ui.enhance }) {
-                            vm.setEnhance(EnhancePresets[it].second)
+                            vm.setEnhance(EnhancePresets[it].second, animate = true)
                         }
                         LabeledSlider("Sharpness", ui.enhance.sharpen, 0f..1.5f) { vm.setEnhance(ui.enhance.copy(sharpen = it)) }
                         LabeledSlider("Clarity", ui.enhance.clarity, 0f..1f) { vm.setEnhance(ui.enhance.copy(clarity = it)) }
@@ -450,7 +450,7 @@ private fun SheetContent(
                         LabeledSlider("Brightness", ui.enhance.brightness, -0.2f..0.2f) { vm.setEnhance(ui.enhance.copy(brightness = it)) }
                         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Upscale toward screen resolution", Modifier.weight(1f))
-                            Switch(ui.enhance.upscale, { vm.setEnhance(ui.enhance.copy(upscale = it)) })
+                            Switch(ui.enhance.upscale, { vm.setEnhance(ui.enhance.copy(upscale = it), animate = true) })
                         }
                     }
                 }
