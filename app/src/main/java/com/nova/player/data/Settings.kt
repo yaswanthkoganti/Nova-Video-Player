@@ -25,7 +25,7 @@ data class Settings(
     val autoPlayNext: Boolean = true,
     val resumePlayback: Boolean = true,
     val backgroundAudio: Boolean = true,
-    val orientation: Int = 0,
+    val orientation: Int = 1,
     val subScale: Float = 1f,
     val subColor: Int = 0,
     val subBg: Int = 1,

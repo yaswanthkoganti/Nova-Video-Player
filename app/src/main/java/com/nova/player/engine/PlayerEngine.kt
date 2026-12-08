@@ -37,11 +37,11 @@ data class Enhance(
 val EnhancePresets = listOf(
     "Off" to Enhance(),
     "Light" to Enhance(sharpen = 0.3f, contrast = 1.04f, saturation = 1.06f),
-    "Vivid" to Enhance(sharpen = 0.4f, clarity = 0.3f, contrast = 1.10f, saturation = 1.30f, brightness = 0.01f),
+    "Vivid" to Enhance(sharpen = 0.55f, clarity = 0.45f, contrast = 1.16f, saturation = 1.35f, brightness = 0.02f),
     "Cinema" to Enhance(sharpen = 0.3f, clarity = 0.2f, contrast = 1.12f, saturation = 0.95f, brightness = -0.02f),
-    "Sharp" to Enhance(sharpen = 0.9f, contrast = 1.05f, saturation = 1.05f),
-    "Auto HDR-look" to Enhance(sharpen = 0.35f, clarity = 0.35f, hdrLook = 0.6f, contrast = 1.08f, saturation = 1.18f),
-    "Upscale" to Enhance(sharpen = 0.5f, clarity = 0.2f, upscale = true),
+    "Sharp" to Enhance(sharpen = 1.2f, contrast = 1.08f, saturation = 1.08f),
+    "Auto HDR-look" to Enhance(sharpen = 0.4f, clarity = 0.5f, hdrLook = 0.9f, contrast = 1.12f, saturation = 1.24f),
+    "Upscale" to Enhance(sharpen = 0.75f, clarity = 0.35f, upscale = true),
 )
 
 data class SubCue(val text: CharSequence? = null, val bitmap: Bitmap? = null, val topOfScreen: Boolean = false)
@@ -94,7 +94,7 @@ interface PlayerEngine {
     fun setResize(mode: ResizeMode)
     fun setSkipSilence(on: Boolean)
     fun setVolumeBoost(percent: Int)
-    fun setEnhance(e: Enhance)
+    fun setEnhance(e: Enhance, animate: Boolean = false)
     fun stepFrame(forward: Boolean)
     fun release()
 

@@ -243,7 +243,9 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
     override fun setSkipSilence(on: Boolean) { player.skipSilenceEnabled = on }
     override fun setVolumeBoost(percent: Int) { boost = percent.coerceIn(0, caps.maxBoost); applyBoost() }
 
-    override fun setEnhance(e: Enhance) {
+    override fun setEnhance(e: Enhance, animate: Boolean) {
+        val startsFromOff = currentEnhance.isIdentity && !e.isIdentity
+        val shouldAnimate = !e.isIdentity && (animate || startsFromOff)
         val needsRebuild = e.isIdentity != currentEnhance.isIdentity || e.upscale != currentEnhance.upscale
         enhanceParams.set(e)
         currentEnhance = e
@@ -256,8 +258,13 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
                 player.stop()
                 player.seekTo(pos)
                 player.prepare()
+                if (shouldAnimate && shouldResume) enhanceParams.beginTransition()
+                else if (shouldAnimate) enhanceParams.finishTransition()
                 player.playWhenReady = shouldResume
             }
+        } else if (shouldAnimate) {
+            if (player.playWhenReady) enhanceParams.beginTransition()
+            else enhanceParams.finishTransition()
         }
     }
 

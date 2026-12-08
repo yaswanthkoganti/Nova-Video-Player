@@ -31,6 +31,23 @@ class LogicTest {
         assertTrue(EnhancePresets.drop(1).none { it.second.isIdentity })
     }
 
+    @Test fun defaultPlayerOrientationIsLandscape() {
+        assertEquals(1, Settings().orientation)
+    }
+
+    @Test fun upscaleUsesLandscapeDisplayBoundsForLandscapeVideo() {
+        assertEquals(1920 to 1080, upscaleOutputDimensions(1280, 720, 1080, 2400, true))
+    }
+
+    @Test fun upscaleUsesPortraitDisplayBoundsForPortraitVideo() {
+        assertEquals(1080 to 1920, upscaleOutputDimensions(720, 1280, 2400, 1080, true))
+    }
+
+    @Test fun upscaleNeverReducesVideoResolution() {
+        assertEquals(1920 to 1080, upscaleOutputDimensions(1920, 1080, 1080, 2400, true))
+        assertEquals(1280 to 720, upscaleOutputDimensions(1280, 720, 1080, 2400, false))
+    }
+
     // ---------- SubtitleLayout: displayedVideoRect ----------
 
     @Test fun videoRectFitLetterboxesWideFilm() {
