@@ -250,8 +250,14 @@ class Media3Engine(private val ctx: Context) : PlayerEngine {
         if (needsRebuild) {
             val (sw, sh) = screenSize
             player.setVideoEffects(if (e.isIdentity) emptyList() else listOf(EnhanceEffect(enhanceParams, sw, sh)))
-            val pos = player.currentPosition
-            if (pos >= 0) seekTo(pos, exact = true)
+            if (current != null) {
+                val pos = player.currentPosition.coerceAtLeast(0)
+                val shouldResume = player.playWhenReady
+                player.stop()
+                player.seekTo(pos)
+                player.prepare()
+                player.playWhenReady = shouldResume
+            }
         }
     }
 
