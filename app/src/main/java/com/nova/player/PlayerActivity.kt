@@ -90,6 +90,7 @@ class PlayerActivity : FragmentActivity() {
     }
 
     override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
         if (vm.settings.value.autoPip && vm.playback.value.playing && vm.ui.value.castName == null) enterPip()
     }
 
